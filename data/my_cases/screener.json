@@ -1,8 +1,242 @@
 [
   {
-    "title": "Lane detection for self-driving cars in heavy rain",
-    "abstract": "Camera-based lane detection often fails in heavy rain, because raindrops and road spray hide the lane markings. We test three lane detectors on 500 camera images of rainy roads taken from a self-driving test car. A detector trained with simulated rain finds 15% more lane markings than the same detector trained only on dry roads.",
+    "title": "Survey on LiDAR Perception in Adverse Weather Conditions",
+    "abstract": "Autonomous vehicles rely on a variety of sensors to gather information about their surrounding. The vehicle's behavior is planned based on the environment perception, making its reliability crucial for safety reasons. The active LiDAR sensor is able to create an accurate 3D representation of a scene, making it a valuable addition for environment perception for autonomous vehicles. Due to light scattering and occlusion, the LiDAR's performance change under adverse weather conditions like fog, snow or rain. This limitation recently fostered a large body of research on approaches to alleviate the decrease in perception performance. In this survey, we gathered, analyzed, and discussed different aspects on dealing with adverse weather conditions in LiDAR-based environment perception. We address topics such as the availability of appropriate data, raw point cloud processing and denoising, robust perception algorithms and sensor fusion to mitigate adverse weather induced shortcomings. We furthermore identify the most pressing gaps in the current literature and pinpoint promising research directions.",
     "decision": "include",
-    "note": "A made-up paper, only to show the format. Replace it with a real paper from arxiv.org, and add its link as \"source\"."
+    "source": "https://arxiv.org/abs/2304.06312v2",
+    "hard": true,
+    "note": "A survey rather than a new detector, but it directly covers autonomous-vehicle LiDAR perception in rain, fog and snow; the criteria do not exclude surveys."
+  },
+  {
+    "title": "Safe Autonomous Driving in Adverse Weather: Sensor Evaluation and Performance Monitoring",
+    "abstract": "The vehicle's perception sensors radar, lidar and camera, which must work continuously and without restriction, especially with regard to automated/autonomous driving, can lose performance due to unfavourable weather conditions. This paper analyzes the sensor signals of these three sensor technologies under rain and fog as well as day and night. A data set of a driving test vehicle as an object target under different weather conditions was recorded in a controlled environment with adjustable, defined, and reproducible weather conditions. Based on the sensor performance evaluation, a method has been developed to detect sensor degradation, including determining the affected data areas and estimating how severe they are. Through this sensor monitoring, measures can be taken in subsequent algorithms to reduce the influences or to take them into account in safety and assistance systems to avoid malfunctions.",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/2305.01336v1",
+    "hard": false,
+    "note": "Directly evaluates vehicle radar, LiDAR and camera signals in rain and fog."
+  },
+  {
+    "title": "Semantic Foggy Scene Understanding with Synthetic Data",
+    "abstract": "This work addresses the problem of semantic foggy scene understanding (SFSU). Although extensive research has been performed on image dehazing and on semantic scene understanding with clear-weather images, little attention has been paid to SFSU. Due to the difficulty of collecting and annotating foggy images, we choose to generate synthetic fog on real images that depict clear-weather outdoor scenes, and then leverage these partially synthetic data for SFSU by employing state-of-the-art convolutional neural networks (CNN). In particular, a complete pipeline to add synthetic fog to real, clear-weather images using incomplete depth information is developed. We apply our fog synthesis on the Cityscapes dataset and generate Foggy Cityscapes with 20550 images. SFSU is tackled in two ways: 1) with typical supervised learning, and 2) with a novel type of semi-supervised learning, which combines 1) with an unsupervised supervision transfer from clear-weather images to their synthetic foggy counterparts. In addition, we carefully study the usefulness of image dehazing for SFSU. For evaluation, we present Foggy Driving, a dataset with 101 real-world images depicting foggy driving scenes, which come with ground truth annotations for semantic segmentation and object detection. Extensive experiments show that 1) supervised learning with our synthetic data significantly improves the performance of state-of-the-art CNN for SFSU on Foggy Driving; 2) our semi-supervised learning strategy further improves performance; and 3) image dehazing marginally advances SFSU with our learning strategy. The datasets, models and code are made publicly available.",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/1708.07819v3",
+    "hard": true,
+    "note": "Uses synthetic fog and image-based segmentation; the Foggy Driving evaluation establishes the driving application even though this is not a sensor-hardware paper."
+  },
+  {
+    "title": "ACDC: The Adverse Conditions Dataset with Correspondences for Robust Semantic Driving Scene Perception",
+    "abstract": "Level-5 driving automation requires a robust visual perception system that can parse input images under any condition. However, existing driving datasets for dense semantic perception are either dominated by images captured under normal conditions or are small in scale. To address this, we introduce ACDC, the Adverse Conditions Dataset with Correspondences for training and testing methods for diverse semantic perception tasks on adverse visual conditions. ACDC consists of a large set of 8012 images, half of which (4006) are equally distributed between four common adverse conditions: fog, nighttime, rain, and snow. Each adverse-condition image comes with a high-quality pixel-level panoptic annotation, a corresponding image of the same scene under normal conditions, and a binary mask that distinguishes between intra-image regions of clear and uncertain semantic content. 1503 of the corresponding normal-condition images feature panoptic annotations, raising the total annotated images to 5509. ACDC supports the standard tasks of semantic segmentation, object detection, instance segmentation, and panoptic segmentation, as well as the newly introduced uncertainty-aware semantic segmentation. A detailed empirical study demonstrates the challenges that the adverse domains of ACDC pose to state-of-the-art supervised and unsupervised approaches and indicates the value of our dataset in steering future progress in the field. Our dataset and benchmark are publicly available at this https URL",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/2104.13395v5",
+    "hard": true,
+    "note": "A dataset paper with image-based driving perception in fog, rain and snow; the presence of nighttime does not invalidate the qualifying weather conditions."
+  },
+  {
+    "title": "LiDAR Snowfall Simulation for Robust 3D Object Detection",
+    "abstract": "3D object detection is a central task for applications such as autonomous driving, in which the system needs to localize and classify surrounding traffic agents, even in the presence of adverse weather. In this paper, we address the problem of LiDAR-based 3D object detection under snowfall. Due to the difficulty of collecting and annotating training data in this setting, we propose a physically based method to simulate the effect of snowfall on real clear-weather LiDAR point clouds. Our method samples snow particles in 2D space for each LiDAR line and uses the induced geometry to modify the measurement for each LiDAR beam accordingly. Moreover, as snowfall often causes wetness on the ground, we also simulate ground wetness on LiDAR point clouds. We use our simulation to generate partially synthetic snowy LiDAR data and leverage these data for training 3D object detection models that are robust to snowfall. We conduct an extensive evaluation using several state-of-the-art 3D object detection methods and show that our simulation consistently yields significant performance gains on the real snowy STF dataset compared to clear-weather baselines and competing simulation approaches, while not sacrificing performance in clear weather. Our code is available at this http URL.",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/2203.15118v2",
+    "hard": false,
+    "note": "Directly studies LiDAR-based 3D object detection for autonomous driving under snowfall."
+  },
+  {
+    "title": "SHIFT: A Synthetic Driving Dataset for Continuous Multi-Task Domain Adaptation",
+    "abstract": "Adapting to a continuously evolving environment is a safety-critical challenge inevitably faced by all autonomous driving systems. Existing image and video driving datasets, however, fall short of capturing the mutable nature of the real world. In this paper, we introduce the largest multi-task synthetic dataset for autonomous driving, SHIFT. It presents discrete and continuous shifts in cloudiness, rain and fog intensity, time of day, and vehicle and pedestrian density. Featuring a comprehensive sensor suite and annotations for several mainstream perception tasks, SHIFT allows investigating the degradation of a perception system performance at increasing levels of domain shift, fostering the development of continuous adaptation strategies to mitigate this problem and assess model robustness and generality. Our dataset and benchmark toolkit are publicly available at this http URL.",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/2206.08367v1",
+    "hard": true,
+    "note": "Synthetic data and domain adaptation rather than a weather-effects-only experiment, but explicitly covers driving sensors, rain and fog."
+  },
+  {
+    "title": "A Benchmark for Lidar Sensors in Fog: Is Detection Breaking Down?",
+    "abstract": "Autonomous driving at level five does not only means self-driving in the sunshine. Adverse weather is especially critical because fog, rain, and snow degrade the perception of the environment. In this work, current state of the art light detection and ranging (lidar) sensors are tested in controlled conditions in a fog chamber. We present current problems and disturbance patterns for four different state of the art lidar systems. Moreover, we investigate how tuning internal parameters can improve their performance in bad weather situations. This is of great importance because most state of the art detection algorithms are based on undisturbed lidar data.",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/1912.03251v1",
+    "hard": false,
+    "note": "Tests LiDAR sensors in a fog chamber with explicit autonomous-driving motivation."
+  },
+  {
+    "title": "Towards Robust 3D Object Detection In Rainy Conditions",
+    "abstract": "LiDAR sensors are used in autonomous driving applications to accurately perceive the environment. However, they are affected by adverse weather conditions such as snow, fog, and rain. These everyday phenomena introduce unwanted noise into the measurements, severely degrading the performance of LiDAR-based perception systems. In this work, we propose a framework for improving the robustness of LiDAR-based 3D object detectors against road spray. Our approach uses a state-of-the-art adverse weather detection network to filter out spray from the LiDAR point cloud, which is then used as input for the object detector. In this way, the detected objects are less affected by the adverse weather in the scene, resulting in a more accurate perception of the environment. In addition to adverse weather filtering, we explore the use of radar targets to further filter false positive detections. Tests on real-world data show that our approach improves the robustness to road spray of several popular 3D object detectors.",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/2310.00944v2",
+    "hard": true,
+    "note": "Focuses on road spray as a rain-related effect; the abstract explicitly connects weather noise to autonomous-driving LiDAR object detection."
+  },
+  {
+    "title": "Enhancing Lidar-based Object Detection in Adverse Weather using Offset Sequences in Time",
+    "abstract": "Automated vehicles require an accurate perception of their surroundings for safe and efficient driving. Lidar-based object detection is a widely used method for environment perception, but its performance is significantly affected by adverse weather conditions such as rain and fog. In this work, we investigate various strategies for enhancing the robustness of lidar-based object detection by processing sequential data samples generated by lidar sensors. Our approaches leverage temporal information to improve a lidar object detection model, without the need for additional filtering or pre-processing steps. We compare $10$ different neural network architectures that process point cloud sequences including a novel augmentation strategy introducing a temporal offset between frames of a sequence during training and evaluate the effectiveness of all strategies on lidar point clouds under adverse weather conditions through experiments. Our research provides a comprehensive study of effective methods for mitigating the effects of adverse weather on the reliability of lidar-based object detection using sequential data that are evaluated using public datasets such as nuScenes, Dense, and the Canadian Adverse Driving Conditions Dataset. Our findings demonstrate that our novel method, involving temporal offset augmentation through randomized frame skipping in sequences, enhances object detection accuracy compared to both the baseline model (Pillar-based Object Detection) and no augmentation.",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/2401.09049v1",
+    "hard": false,
+    "note": "Improves automated-vehicle LiDAR detection in rain and fog using sequential measurements."
+  },
+  {
+    "title": "Domain Adaptation based Object Detection for Autonomous Driving in Foggy and Rainy Weather",
+    "abstract": "Typically, object detection methods for autonomous driving that rely on supervised learning make the assumption of a consistent feature distribution between the training and testing data, this such assumption may fail in different weather conditions. Due to the domain gap, a detection model trained under clear weather may not perform well in foggy and rainy conditions. Overcoming detection bottlenecks in foggy and rainy weather is a real challenge for autonomous vehicles deployed in the wild. To bridge the domain gap and improve the performance of object detection in foggy and rainy weather, this paper presents a novel framework for domain-adaptive object detection. The adaptations at both the image-level and object-level are intended to minimize the differences in image style and object appearance between domains. Furthermore, in order to improve the model's performance on challenging examples, we introduce a novel adversarial gradient reversal layer that conducts adversarial mining on difficult instances in addition to domain adaptation. Additionally, we suggest generating an auxiliary domain through data augmentation to enforce a new domain-level metric regularization. Experimental findings on public benchmark exhibit a substantial enhancement in object detection specifically for foggy and rainy driving scenarios.",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/2307.09676v4",
+    "hard": false,
+    "note": "Image- and object-level adaptation explicitly improves autonomous-driving object detection in fog and rain."
+  },
+  {
+    "title": "Open-set Anomaly Segmentation in Complex Scenarios",
+    "abstract": "Precise segmentation of out-of-distribution (OoD) objects, herein referred to as anomalies, is crucial for the reliable deployment of semantic segmentation models in open-set, safety-critical applications, such as autonomous driving. Current anomalous segmentation benchmarks predominantly focus on favorable weather conditions, resulting in untrustworthy evaluations that overlook the risks posed by diverse meteorological conditions in open-set environments, such as low illumination, dense fog, and heavy rain. To bridge this gap, this paper introduces the ComsAmy, a challenging benchmark specifically designed for open-set anomaly segmentation in complex scenarios. ComsAmy encompasses a wide spectrum of adverse weather conditions, dynamic driving environments, and diverse anomaly types to comprehensively evaluate the model performance in realistic open-world scenarios. Our extensive evaluation of several state-of-the-art anomalous segmentation models reveals that existing methods demonstrate significant deficiencies in such challenging scenarios, highlighting their serious safety risks for real-world deployment. To solve that, we propose a novel energy-entropy learning (EEL) strategy that integrates the complementary information from energy and entropy to bolster the robustness of anomaly segmentation under complex open-world environments. Additionally, a diffusion-based anomalous training data synthesizer is proposed to generate diverse and high-quality anomalous images to enhance the existing copy-paste training data synthesizer. Extensive experimental results on both public and ComsAmy benchmarks demonstrate that our proposed diffusion-based synthesizer with energy and entropy learning (DiffEEL) serves as an effective and generalizable plug-and-play method to enhance existing models, yielding an average improvement of around 4.96% in $\\rm{AUPRC}$ and 9.87% in $\\rm{FPR}_{95}$.",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/2504.19706v1",
+    "hard": true,
+    "note": "Anomaly segmentation and synthetic training data may obscure relevance, but the abstract explicitly links visual driving-scene segmentation to dense fog and heavy rain."
+  },
+  {
+    "title": "FogDrive: A Multi-Modal Synthetic Driving Dataset for Perception under Graded Fog",
+    "abstract": "Fog degrades autonomous-driving perception across modalities: it lowers image contrast, attenuates and scatters LiDAR returns, and shifts the input distribution of every learned module downstream. Choosing between restoring the degraded input and training on it directly requires the same scenes observed with and without fog at known severities, and enough foggy data to train on. Real-world capture cannot supply this: fog arrives entangled with lighting and traffic, at severities recorded rather than chosen; existing synthetic datasets narrow the sensor suite, the scale, or the severity range. We present FogDrive, a CARLA dataset of ~660 scenes (~133k frames), each released as a clear reference plus three calibrated fog densities, with physics-based fog on camera and LiDAR and 2D/3D annotations consistent across all variants. Every frame carries four cameras (RGB, depth, semantic), LiDAR, semantic LiDAR and radar -- spanning fog's response spectrum from heavily degraded cameras to largely unaffected radar. Experiments trained on FogDrive show that mixing fog densities improves 3D detection at no extra data cost, that PSNR and SSIM poorly predict a dehazer's detection benefit, and that radar improves camera-LiDAR fusion at every density. The dataset and its generation framework will be released.",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/2607.22698v2",
+    "hard": true,
+    "note": "A synthetic dataset study still qualifies: it explicitly measures camera/LiDAR driving perception and detection across calibrated fog densities."
+  },
+  {
+    "title": "Energy-based Detection of Adverse Weather Effects in LiDAR Data",
+    "abstract": "Autonomous vehicles rely on LiDAR sensors to perceive the environment. Adverse weather conditions like rain, snow, and fog negatively affect these sensors, reducing their reliability by introducing unwanted noise in the measurements. In this work, we tackle this problem by proposing a novel approach for detecting adverse weather effects in LiDAR data. We reformulate this problem as an outlier detection task and use an energy-based framework to detect outliers in point clouds. More specifically, our method learns to associate low energy scores with inlier points and high energy scores with outliers allowing for robust detection of adverse weather effects. In extensive experiments, we show that our method performs better in adverse weather detection and has higher robustness to unseen weather effects than previous state-of-the-art methods. Furthermore, we show how our method can be used to perform simultaneous outlier detection and semantic segmentation. Finally, to help expand the research field of LiDAR perception in adverse weather, we release the SemanticSpray dataset, which contains labeled vehicle spray data in highway-like scenarios. The dataset is available at this https URL .",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/2305.16129v3",
+    "hard": true,
+    "note": "Detecting weather outliers might look like weather science, but the task is removing rain/snow/fog noise from autonomous-vehicle LiDAR perception."
+  },
+  {
+    "title": "DSOR: A Scalable Statistical Filter for Removing Falling Snow from LiDAR Point Clouds in Severe Winter Weather",
+    "abstract": "For autonomous vehicles to viably replace human drivers they must contend with inclement weather. Falling rain and snow introduce noise in LiDAR returns resulting in both false positive and false negative object detections. In this article we introduce the Winter Adverse Driving dataSet (WADS) collected in the snow belt region of Michigan's Upper Peninsula. WADS is the first multi-modal dataset featuring dense point-wise labeled sequential LiDAR scans collected in severe winter weather; weather that would cause an experienced driver to alter their driving behavior. We have labelled and will make available over 7 GB or 3.6 billion labelled LiDAR points out of over 26 TB of total LiDAR and camera data collected. We also present the Dynamic Statistical Outlier Removal (DSOR) filter, a statistical PCL-based filter capable or removing snow with a higher recall than the state of the art snow de-noising filter while being 28\\% faster. Further, the DSOR filter is shown to have a lower time complexity compared to the state of the art resulting in an improved scalability. Our labeled dataset and DSOR filter will be made available at this https URL",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/2109.07078v2",
+    "hard": false,
+    "note": "LiDAR snow filtering and a winter driving dataset directly support autonomous-vehicle perception."
+  },
+  {
+    "title": "Weather Influence and Classification with Automotive Lidar Sensors",
+    "abstract": "Lidar sensors are often used in mobile robots and autonomous vehicles to complement camera, radar and ultrasonic sensors for environment perception. Typically, perception algorithms are trained to only detect moving and static objects as well as ground estimation, but intentionally ignore weather effects to reduce false detections. In this work, we present an in-depth analysis of automotive lidar performance under harsh weather conditions, i.e. heavy rain and dense fog. An extensive data set has been recorded for various fog and rain conditions, which is the basis for the conducted in-depth analysis of the point cloud under changing environmental conditions. In addition, we introduce a novel approach to detect and classify rain or fog with lidar sensors only and achieve an mean union over intersection of 97.14 % for a data set in controlled environments. The analysis of weather influences on the performance of lidar sensors and the weather detection are important steps towards improving safety levels for autonomous driving in adverse weather conditions by providing reliable information to adapt vehicle behavior.",
+    "decision": "include",
+    "source": "https://arxiv.org/abs/1906.07675v1",
+    "hard": true,
+    "note": "Weather classification alone might seem out of scope, but the abstract also evaluates automotive LiDAR degradation in heavy rain and fog for driving perception."
+  },
+  {
+    "title": "Convolutional LSTM Network: A Machine Learning Approach for Precipitation Nowcasting",
+    "abstract": "The goal of precipitation nowcasting is to predict the future rainfall intensity in a local region over a relatively short period of time. Very few previous studies have examined this crucial and challenging weather forecasting problem from the machine learning perspective. In this paper, we formulate precipitation nowcasting as a spatiotemporal sequence forecasting problem in which both the input and the prediction target are spatiotemporal sequences. By extending the fully connected LSTM (FC-LSTM) to have convolutional structures in both the input-to-state and state-to-state transitions, we propose the convolutional LSTM (ConvLSTM) and use it to build an end-to-end trainable model for the precipitation nowcasting problem. Experiments show that our ConvLSTM network captures spatiotemporal correlations better and consistently outperforms FC-LSTM and the state-of-the-art operational ROVER algorithm for precipitation nowcasting.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/1506.04214v2",
+    "hard": true,
+    "note": "Predicts rainfall with convolutional networks; weather forecasting is excluded despite rain and image-like spatial sequences."
+  },
+  {
+    "title": "Precipitaion Nowcasting using Deep Neural Network",
+    "abstract": "Precipitation nowcasting is of great importance for weather forecast users, for activities ranging from outdoor activities and sports competitions to airport traffic management. In contrast to long-term precipitation forecasts which are traditionally obtained from numerical models, precipitation nowcasting needs to be very fast. It is therefore more challenging to obtain because of this time constraint. Recently, many machine learning based methods had been proposed. We propose the use three popular deep learning models (U-net, ConvLSTM and SVG-LP) trained on two-dimensional precipitation maps for precipitation nowcasting. We proposed an algorithm for patch extraction to obtain high resolution precipitation maps. We proposed a loss function to solve the blurry image issue and to reduce the influence of zero value pixels in precipitation maps.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/2203.13263v1",
+    "hard": true,
+    "note": "U-net and precipitation images do not make this driving perception; its task is weather nowcasting."
+  },
+  {
+    "title": "Free space laser telecommunication through fog",
+    "abstract": "Atmospheric clearness is a key issue for free space optical communications (FSO). We present the first active method to achieve FSO through clouds and fog, using ultrashort high intensity laser filaments. The laser filaments opto-mechanically expel the droplets out of the beam and create a cleared channel for transmitting high bit rate telecom data at 1.55 microns. The low energy required for the process allows considering applications to Earth-satellite FSO and secure ground based optical communication, with classical or quantum protocols.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/1810.09800v1",
+    "hard": true,
+    "note": "Uses lasers to transmit data through fog, not LiDAR sensing or driving perception; optical communication is explicitly excluded."
+  },
+  {
+    "title": "A Contemporary Survey on Free Space Optical Communication: Potential, Technical Challenges, Recent Advances and Research Direction",
+    "abstract": "Optical wireless communication (OWC) covering an ultra-wide range of unlicensed spectrum has emerged as an extent efficient solution to mitigate conventional RF spectrum scarcity ranging from communication distances from nm to several kilometers. Free space optical (FSO) systems operating near IR (NIR) band in OWC links has received substantial attention for enormous data transmission between fixed transceivers covering few kilometers path distance due to high optical bandwidth and higher bit rate as well. Despite the potential benefits of FSO technology, its widespread link reliability suffers especially in the long-range deployment due to atmospheric turbulence, cloud induced fading, some other environmental factors such as fog, aerosol, temperature variations, storms, heavy rain, cloud, pointing error, and scintillation. FSO has the potential to offloading massive traffic demands from RF networks, consequently the combined application of FSO/RF and radio over FSO (RoFSO) systems is regarded as an excellent solution to support 5G and beyond for improving the limitations of an individual system. This survey presents the overview of several key technologies and implications of state-of-the-art criteria in terms of spectrum reuse, classification, architecture and applications are described for understanding FSO. This paper provides principle, significance, demonstration, and recent technological development of FSO technology among different appealing optical wireless technologies. The opportunities in the near future, the potential challenges that need to be addressed to realize the successful deployment of FSO schemes are outlined.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/2012.00155v1",
+    "hard": true,
+    "note": "Discusses infrared optics, rain and fog, but the application is communication links, which are excluded."
+  },
+  {
+    "title": "A Novel Piecewise Atmospheric Attenuation Model for Free Space Optical Links in Vertical Heterogeneous Networks",
+    "abstract": "Free-space optical (FSO) communication is emerging as a key backhaul technology for next-generation vertical heterogeneous networks (VHetNets), whose architecture spans satellites, high-altitude platform stations (HAPS), unmanned aerial vehicles (UAVs), and terrestrial nodes. Along these vertical and slant paths, optical beams traverse successive atmospheric layers that may contain clouds, fog, rain, and aerosols, conditions that conventional single-coefficient Beer-Lambert models typically handle only in isolation. Instead of such simplified formulas, we present a unified attenuation model that incorporates aerosols, fog, rain, cloud layers, and drizzle, accounts for the zenith angle, and provides a holistic estimate of the cumulative power loss across atmospheric layers. Numerical results show several-decibel attenuation variations across representative weather scenarios, while the difference between the proposed model predictions and the layer-resolved MODTRAN simulations remains within 1 dB, thereby validating the accuracy of the proposed model and its practical relevance for VHetNet link-budget studies.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/2604.18207v1",
+    "hard": true,
+    "note": "Models fog and rain attenuation for optical backhaul networks, not perception for driving."
+  },
+  {
+    "title": "RIS-Aided Free-Space Optics Communications in A2G Networks over Inverted Gamma-Gamma Turbulent Channels",
+    "abstract": "With the advent of sixth-generation networks, reconfigurable intelligent surfaces (RISs) have revolutionized wireless communications through dynamic electromagnetic wave manipulation, thereby facilitating the adaptability and unparalleled control of real-time performance evaluations. This study proposed a framework to analyze the performance of RIS-assisted free-space optics (FSO) communication over doubly inverted Gamma-Gamma (IGGG) distributions with pointing error impairments. Furthermore, a special scenario addressing secure communication in the potential presence of an eavesdropper. Consequently, we derived closed-form expressions for the outage probability, average bit error rate, average channel capacity, average secrecy capacity, and secrecy outage probability by employing an asymptotic analysis to provide deeper insights into the influence of various system parameters. Finally, we verified our analytical results through appropriate numerical simulations.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/2408.06288v1",
+    "hard": false,
+    "note": "Studies free-space optical communication security and turbulent channels, an explicitly excluded application."
+  },
+  {
+    "title": "Injury Severity Analysis of Truck-Involved Crashes under Different Weather Conditions",
+    "abstract": "This paper investigates truck-involved crashes to determine the statistically significant factors that contribute to injury severity under different weather conditions. The analysis uses crash data from the state of Ohio between 2011 and 2015 available from the Highway Safety Information System. To determine if weather conditions should be considered separately for truck safety analyses, parameter transferability tests are conducted; the results suggest that weather conditions should be modeled separately with a high level of statistical confidence. To this end, three separate mixed logit models are estimated for three different weather conditions: normal, rain and snow. The estimated models identify a variety of statistically significant factors influencing the injury severity. Different weather conditions are found to have different contributing effects on injury severity in truck-involved crashes. Rural, rear-end and sideswipe crash parameters were found to have significantly different levels of impact on injury severity. Based on the findings of this study, several countermeasures are suggested: 1) safety and enforcement programs should focus on female truck drivers, 2) a variable speed limit sign should be used to lower speeds of trucks during rainy condition, and 3) trucks should be restricted or prohibited on non-interstates during rainy and snowy conditions. These countermeasures could reduce the number and severity of truck-involved crashes under different weather conditions.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/2402.03604v1",
+    "hard": true,
+    "note": "Contains driving, rain and snow, but analyzes injury severity from crash records rather than camera/LiDAR/sensor perception."
+  },
+  {
+    "title": "FreCast: Refining Radar Echo Intensity via Phase-Preserving Amplitude Residual Diffusion for Precipitation Nowcasting",
+    "abstract": "Precipitation nowcasting predicts the spatiotemporal evolution of future radar echoes from historical radar echo sequences, thereby estimating the occurrence, development, and movement of precipitation over the near term. In recent years, deep learning has become an important approach to precipitation nowcasting. Although state-of-the-art models can generally capture the overall spatial distribution of future precipitation, their predictions still exhibit substantial biases in radar echo intensity at individual locations. This observation motivates a more targeted strategy for reducing forecast errors. Instead of regenerating an entire radar echo sequence without spatial constraints, the predicted precipitation structure can be used to guide the refinement of echo intensities at individual locations. This structure-guided refinement directly targets echo intensity biases. Accordingly, we propose FreCast, a two-stage framework for radar echo prediction. The first stage generates an initial forecast of future radar echoes. The second stage uses the spatial structure of the initial forecast as a constraint to further correct intensity biases at individual locations in the first-stage prediction. Experiments on three datasets demonstrate that FreCast achieves consistent improvements across forecast skill metrics. Qualitative results further show that FreCast better preserves rainband continuity and intense precipitation structures at longer lead times.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/2608.08436v1",
+    "hard": true,
+    "note": "Radar echoes and deep learning predict precipitation; this is weather science, not automotive radar perception."
+  },
+  {
+    "title": "Diffusion-Based Refinement for Kilometer-Scale Probabilistic Precipitation Nowcasting",
+    "abstract": "Localized extreme precipitation is a major trigger of urban flash floods and landslides, yet producing nowcasts that combine fine spatial detail with probabilistic uncertainty remains challenging. Here we introduce exPreCast-ENS, a conditional residual diffusion framework that transforms the deterministic 4 km radar nowcaster exPreCast into a 1 km probabilistic ensemble while correcting systematic forecast errors. Conditioning on both the forecast and preceding radar observations lets the ensemble-mean correct the baseline rather than perturb it, while members represent unresolved fine-scale variability. Over the Korean Peninsula, skill improves with ensemble size. In two high-impact events in 2023, a 30-member ensemble recovers 38-47% of heavy-rain pixels missed by exPreCast while retaining approximately 95% of its correct detections and alarming on under 1% of the pixels it correctly left clear. The method generates a 1-h forecast in 3.4 s on a single GPU and yields consistent improvements on the French regional MeteoNet radar dataset.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/2608.30205v1",
+    "hard": true,
+    "note": "Uses radar and diffusion to forecast heavy rain; the prediction target is precipitation rather than road-scene perception."
+  },
+  {
+    "title": "Pointwise is Pointless? A Multimodal Ablation Study for Precipitation Nowcasting with Graph Neural Networks",
+    "abstract": "Sparse point observations are increasingly available for precipitation nowcasting, but it is unclear how much they improve dense radar-field forecasts. We partially address this question with a multimodal graph neural network nowcasting system over the Nordic radar domain. The model predicts rain rate every five minutes up to two hours ahead and is trained with different combinations of radar history, MEPS numerical weather prediction, Netatmo surface observations, MSG satellite channels, stochastic noise, and CRPS-based ensemble losses. The study is designed as an ablation of operationally relevant information sources and training objectives. We compare radar-only, NWP-informed, station-informed, satellite-informed, noise-augmented, and CRPS-based configurations using complementary diagnostics on the radar grid, at station locations, for rain onset, and through oracle, displacement, and amplitude scores. The results show that each source improves a different part of the forecast problem. MEPS stabilises radar-only extrapolation, Netatmo observations improve local station and onset diagnostics, and satellite predictors reduce some station-level biases but may activate rain too early when used deterministically. CRPS-based configurations provide the most consistent radar-grid gains, while the combined satellite and CRPS setup gives the best overall oracle/DAS score. These results do not support the conclusion that point observations are uninformative for nowcasting, but they show that local observational skill and spatially coherent radar-field skill are distinct targets. The practical implication is that sparse observations can provide useful local constraints, but their benefit for radar-like fields depends on the training loss, uncertainty representation, and how observation support is encoded in the model.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/2606.18436v2",
+    "hard": true,
+    "note": "Multimodal radar/satellite fusion resembles driving sensor fusion, but predicts rainfall and is excluded weather science."
+  },
+  {
+    "title": "The Cityscapes Dataset for Semantic Urban Scene Understanding",
+    "abstract": "Visual understanding of complex urban street scenes is an enabling factor for a wide range of applications. Object detection has benefited enormously from large-scale datasets, especially in the context of deep learning. For semantic urban scene understanding, however, no current dataset adequately captures the complexity of real-world urban scenes. To address this, we introduce Cityscapes, a benchmark suite and large-scale dataset to train and test approaches for pixel-level and instance-level semantic labeling. Cityscapes is comprised of a large, diverse set of stereo video sequences recorded in streets from 50 different cities. 5000 of these images have high quality pixel-level annotations; 20000 additional images have coarse annotations to enable methods that leverage large volumes of weakly-labeled data. Crucially, our effort exceeds previous attempts in terms of dataset size, annotation richness, scene variability, and complexity. Our accompanying empirical study provides an in-depth analysis of the dataset characteristics, as well as a performance evaluation of several state-of-the-art approaches based on our benchmark.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/1604.01685v2",
+    "hard": true,
+    "note": "Stereo street images and semantic perception are relevant to driving, but this abstract does not establish work with rain, fog or snow."
+  },
+  {
+    "title": "Source-Free Object Detection with Detection Transformer",
+    "abstract": "Source-Free Object Detection (SFOD) enables knowledge transfer from a source domain to an unsupervised target domain for object detection without access to source data. Most existing SFOD approaches are either confined to conventional object detection (OD) models like Faster R-CNN or designed as general solutions without tailored adaptations for novel OD architectures, especially Detection Transformer (DETR). In this paper, we introduce Feature Reweighting ANd Contrastive Learning NetworK (FRANCK), a novel SFOD framework specifically designed to perform query-centric feature enhancement for DETRs. FRANCK comprises four key components: (1) an Objectness Score-based Sample Reweighting (OSSR) module that computes attention-based objectness scores on multi-scale encoder feature maps, reweighting the detection loss to emphasize less-recognized regions; (2) a Contrastive Learning with Matching-based Memory Bank (CMMB) module that integrates multi-level features into memory banks, enhancing class-wise contrastive learning; (3) an Uncertainty-weighted Query-fused Feature Distillation (UQFD) module that improves feature distillation through prediction quality reweighting and query feature fusion; and (4) an improved self-training pipeline with a Dynamic Teacher Updating Interval (DTUI) that optimizes pseudo-label quality. By leveraging these components, FRANCK effectively adapts a source-pre-trained DETR model to a target domain with enhanced robustness and generalization. Extensive experiments on several widely used benchmarks demonstrate that our method achieves state-of-the-art performance, highlighting its effectiveness and compatibility with DETR-based SFOD models.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/2510.11090v1",
+    "hard": true,
+    "note": "Object-detection domain adaptation is not sufficient: the supplied abstract establishes neither a driving application nor rain/fog/snow. This label is based on the abstract supplied to the screener, not experiments elsewhere in the full paper."
+  },
+  {
+    "title": "PointPillars: Fast Encoders for Object Detection from Point Clouds",
+    "abstract": "Object detection in point clouds is an important aspect of many robotics applications such as autonomous driving. In this paper we consider the problem of encoding a point cloud into a format appropriate for a downstream detection pipeline. Recent literature suggests two types of encoders; fixed encoders tend to be fast but sacrifice accuracy, while encoders that are learned from data are more accurate, but slower. In this work we propose PointPillars, a novel encoder which utilizes PointNets to learn a representation of point clouds organized in vertical columns (pillars). While the encoded features can be used with any standard 2D convolutional detection architecture, we further propose a lean downstream network. Extensive experimentation shows that PointPillars outperforms previous encoders with respect to both speed and accuracy by a large margin. Despite only using lidar, our full detection pipeline significantly outperforms the state of the art, even among fusion methods, with respect to both the 3D and bird's eye view KITTI benchmarks. This detection performance is achieved while running at 62 Hz: a 2 - 4 fold runtime improvement. A faster version of our method matches the state of the art at 105 Hz. These benchmarks suggest that PointPillars is an appropriate encoding for object detection in point clouds.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/1812.05784v2",
+    "hard": true,
+    "note": "Explicitly studies autonomous-driving LiDAR detection but the abstract does not establish rain, fog or snow."
+  },
+  {
+    "title": "PointRCNN: 3D Object Proposal Generation and Detection from Point Cloud",
+    "abstract": "In this paper, we propose PointRCNN for 3D object detection from raw point cloud. The whole framework is composed of two stages: stage-1 for the bottom-up 3D proposal generation and stage-2 for refining proposals in the canonical coordinates to obtain the final detection results. Instead of generating proposals from RGB image or projecting point cloud to bird's view or voxels as previous methods do, our stage-1 sub-network directly generates a small number of high-quality 3D proposals from point cloud in a bottom-up manner via segmenting the point cloud of the whole scene into foreground points and background. The stage-2 sub-network transforms the pooled points of each proposal to canonical coordinates to learn better local spatial features, which is combined with global semantic features of each point learned in stage-1 for accurate box refinement and confidence prediction. Extensive experiments on the 3D detection benchmark of KITTI dataset show that our proposed architecture outperforms state-of-the-art methods with remarkable margins by using only point cloud as input. The code is available at this https URL.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/1812.04244v2",
+    "hard": true,
+    "note": "Point clouds, RGB and KITTI do not establish the required rain/fog/snow condition in the supplied abstract."
+  },
+  {
+    "title": "Attention Is All You Need",
+    "abstract": "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks in an encoder-decoder configuration. The best performing models also connect the encoder and decoder through an attention mechanism. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely. Experiments on two machine translation tasks show these models to be superior in quality while being more parallelizable and requiring significantly less time to train. Our model achieves 28.4 BLEU on the WMT 2014 English-to-German translation task, improving over the existing best results, including ensembles by over 2 BLEU. On the WMT 2014 English-to-French translation task, our model establishes a new single-model state-of-the-art BLEU score of 41.8 after training for 3.5 days on eight GPUs, a small fraction of the training costs of the best models from the literature. We show that the Transformer generalizes well to other tasks by applying it successfully to English constituency parsing both with large and limited training data.",
+    "decision": "exclude",
+    "source": "https://arxiv.org/abs/1706.03762v7",
+    "hard": false,
+    "note": "A machine-translation architecture paper, with no driving perception or qualifying weather study."
   }
 ]
