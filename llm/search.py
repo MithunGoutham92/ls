@@ -20,13 +20,38 @@ if __package__:
 else:
     from utils import read_json
 
-instruction = """TODO: say who the LLM is and what it must do."""
+instruction = """You are a research assistant. 
+You will be given a research question. 
+"""
 
-context = """TODO: the labels, rules and facts the LLM needs."""
+context = """Your task is to generate three to five short search queries that can be used to find relevant papers. 
+Each query should be two to four words long, and should include one weather-related word (like rain, fog, snow) and one or two words related to driving or computer vision (like camera, lidar, detection, autonomous, perception).
+The queries should be broad enough to find relevant papers. A paper matches the query only if it contains every word in the query."""
 
-examples = """TODO: a few examples of input and the exact output you want."""
+examples = """Example input:
+How do rain, fog and snow affect computer-vision systems for driving?
 
-output_format = """TODO: the exact JSON the LLM must return."""
+Example output:
+{
+  "queries": [
+    "fog driving camera",
+    "snow lidar detection",
+    "rain autonomous perception"
+  ]
+}
+"""
+
+output_format =  """Return ONLY valid JSON.
+
+{
+  "queries": [
+    "query one",
+    "query two",
+    "query three"
+  ]
+}
+"""
+
 
 
 def build_prompt(research_question):
@@ -42,9 +67,18 @@ Output:</query>"""
 def build_queries(research_question):
     # TODO: write this function. The docstring at the top of this file is the contract.
     # 1. build_prompt(research_question), call
+    prompt = build_prompt(research_question)
     #    ollama.generate(model="llama3.2", prompt=prompt, format="json", options={"num_predict": 500}),
     #    and read the answer with read_json. The LLM must answer in JSON, so ask for one key, queries,
     #    with a list of short queries.
+    for _ in range(3):
+        response = ollama.generate(model="llama3.2", prompt=prompt, format="json", options={"num_predict": 500})
+        queries = read_json(response["response"])
+        if ("queries" in queries and isinstance(queries["queries"], list)
+        and 3 <= len(queries["queries"]) <= 5
+        and all(isinstance(q, str) and q.strip() for q in queries["queries"])):
+            return queries["queries"]
+    raise ValueError("Invalid response from LLM")
     # 2. Check it: at least three queries, each a string that is not empty. Ask again (up to 3 tries)
     #    if not, then raise ValueError.
     # 3. Return the list (not a dict), with at most five queries.
