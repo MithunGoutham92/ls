@@ -30,35 +30,215 @@ one sentence ID from the current paper as evidence (for example, "S3").
 Do NOT copy the sentence text: Python will retrieve it exactly.
 Return all four fields, even when the abstract does not specify one."""
 
-context = """Definitions:
-    task: The paper's research problem or objective.
-    data: Actual datasets, experiments, samples, trajectories, benchmarks,
-          demonstrations, or other material used to evaluate/train the study.
-          An algorithm, model, or coordinate representation is NOT a dataset.
-    method: The proposed algorithm, model, training method or technical approach.
-    results: Reported findings, numerical performance or theoretical outcomes.
-Rules:
-    1. Base values and evidence only on sentences inside the current <query>.
-    2. The quote field contains ONE sentence ID, e.g. "S2", NOT sentence text.
-    3. Pick the sentence that best supports each value.
-    4. If information is absent, value = "Not specified in abstract";
-       still choose the closest relevant sentence ID actually in this paper.
-    5. Never invent data, numerical claims, or sentence IDs.
-    6. Keep each value concise (prefer fewer than 12 words)."""
 
-examples = """Example Input (illustration only; NOT the paper to analyze):
-    [S1] We study robot grasping in cluttered scenes.
-    [S2] We use 500 camera images collected from a robot arm.
-    [S3] We train a convolutional neural network to predict grasp points.
-    [S4] Our method achieves 85% grasp success on the test set.
-Example Output:
+context = """Definitions — classify information by its actual role in the paper.
+
+task:
+The research problem, question, or objective addressed by the paper.
+
+data:
+The empirical material used, collected, introduced, or evaluated in the study.
+This includes datasets, benchmarks, corpora, cohorts, experimental samples,
+demonstrations, trajectories, simulations, and measured observations.
+
+Do NOT classify hardware, sensors, instruments, robot platforms, grippers,
+algorithms, model architectures, embeddings, or reported performance metrics
+as data. A benchmark or dataset introduced by the paper can itself be a
+contribution and should be identified as data.
+
+method:
+The main proposed technical or analytical approach, including algorithms,
+models, frameworks, experimental designs, or statistical methods.
+For benchmark, dataset, survey, and theoretical papers, describe their
+actual primary contribution rather than mistaking an evaluated baseline
+for the paper's own contribution.
+
+results:
+The findings reported by the paper, including numerical performance,
+comparisons, observed effects, and theoretical conclusions.
+Do not confuse experimental inputs with experimental outcomes.
+
+Important distinctions:
+1. Data is not hardware.
+2. Data is not a performance result.
+3. A baseline is not automatically the proposed method.
+4. A paper's application domain is not necessarily its research task.
+5. A benchmark introduced by a paper may be part of its contribution.
+
+Rules:
+1. Use only information explicitly supported by the current paper.
+2. Identify the actual research contribution before extracting each field.
+3. Choose the sentence that most directly supports each value.
+4. If one sentence supports multiple fields, it may be cited for each.
+5. If information is absent, use "Not specified in abstract".
+6. Never invent datasets, methods, findings, or numerical claims.
+7. Keep each value concise, preferably fewer than 15 words.
+8. Do not assume any particular academic discipline.
+
+9. Every detail in a value must be supported by its selected quote.
+   Do not combine information from multiple sentences when one
+   sentence ID is required.
+
+10. An experimental instrument, robot, device, or platform is not
+    a dataset. Identify the actual dataset or benchmark separately.
+
+11. Describe a proposed method by its actual approach or contribution.
+    Do not merely repeat the name of a model, system, or benchmark.
+    For benchmark papers, describe benchmark design or construction
+    as the method when appropriate.
+
+12. Evidence must directly support the entire value, not merely
+    discuss the same general topic.
+
+13. Every specific entity, dataset, benchmark, method, or result
+    mentioned in a value must be supported by its selected sentence.
+
+14. If one sentence does not support every detail in a proposed value,
+    simplify the value until all details are supported by that sentence.
+
+15. For data, prefer the sentence that explicitly introduces or
+    identifies the dataset, benchmark, cohort, sample, or demonstration.
+    Do not select a general motivation or results sentence when a
+    more direct data sentence exists.
+
+16. Never infer experimental hardware, datasets, or methods from
+    external knowledge. Use only the current abstract.
+
+17. Before declaring data as "Not specified in abstract",
+    inspect every sentence for named datasets, benchmarks,
+    corpora, cohorts, and evaluation collections.
+
+18. A dataset may be mentioned in the same sentence as
+    experimental results. Extract the dataset as Data and
+    the performance finding as Results. The same sentence
+    ID may support both fields.
+
+19. The quote field must ALWAYS contain a valid sentence ID
+    from the current paper, such as "S6".
+    Never use explanatory text such as "Not specified in
+    abstract" as a quote.
+
+20. If data is genuinely absent, use the value
+    "Not specified in abstract", but still select the
+    closest relevant existing sentence ID."""
+
+
+examples = """Example 1 — Robotics: Data vs Hardware
+
+Input:
+[S1] We build a mobile robot with compliant grippers.
+[S2] We collect 1,200 human demonstrations across 15 manipulation tasks.
+[S3] We propose a vision-language policy trained on these demonstrations.
+[S4] The policy achieves 82% task success.
+
+Output:
 {
-    "task": {"value": "Robot grasping in cluttered scenes", "quote": "S1"},
-    "data": {"value": "500 robot camera images", "quote": "S2"},
-    "method": {"value": "CNN grasp-point prediction", "quote": "S3"},
-    "results": {"value": "85% grasp success", "quote": "S4"}
+  "task": {
+    "value": "General-purpose robot manipulation",
+    "quote": "S1"
+  },
+  "data": {
+    "value": "1,200 human demonstrations across 15 tasks",
+    "quote": "S2"
+  },
+  "method": {
+    "value": "Vision-language policy",
+    "quote": "S3"
+  },
+  "results": {
+    "value": "82% task success",
+    "quote": "S4"
+  }
 }
-For the actual answer, use ONLY the numbered sentences inside <query>."""
+
+Example 2 — Benchmark: Proposed Contribution vs Baseline
+
+Input:
+[S1] We introduce CALVIN, an open-source simulated benchmark for long-horizon language-conditioned robot manipulation.
+[S2] The benchmark contains multiple environments and language-specified manipulation tasks.
+[S3] We evaluate a baseline based on multi-context imitation learning.
+[S4] The baseline performs poorly on several long-horizon tasks.
+
+Output:
+{
+  "task": {
+    "value": "Long-horizon language-conditioned robot manipulation",
+    "quote": "S1"
+  },
+  "data": {
+    "value": "CALVIN simulated benchmark and its task environments",
+    "quote": "S2"
+  },
+  "method": {
+    "value": "Benchmark construction and task design",
+    "quote": "S1"
+  },
+  "results": {
+    "value": "The evaluated baseline performs poorly on several tasks",
+    "quote": "S4"
+  }
+}
+
+Example 3 — Economics: Intervention vs Outcome
+
+Input:
+[S1] We investigate how minimum wage increases affect employment among low-wage workers.
+[S2] We use administrative payroll records from several regions.
+[S3] We apply a difference-in-differences research design.
+[S4] Employment increases among some groups but decreases among others.
+
+Output:
+{
+  "task": {
+    "value": "Estimate minimum wage effects on low-wage employment",
+    "quote": "S1"
+  },
+  "data": {
+    "value": "Administrative payroll records from several regions",
+    "quote": "S2"
+  },
+  "method": {
+    "value": "Difference-in-differences research design",
+    "quote": "S3"
+  },
+  "results": {
+    "value": "Employment effects differ across groups",
+    "quote": "S4"
+  }
+}
+
+For every real paper, use its own abstract.
+These examples illustrate general distinctions, not fixed domain rules.
+
+
+Example 4 — Research paper without a specified dataset
+
+Input:
+[S1] We introduce a new algorithm for stochastic optimization.
+[S2] The algorithm uses adaptive estimates of gradient moments.
+[S3] We establish theoretical convergence properties under an online optimization framework.
+[S4] Empirical results demonstrate favorable performance compared with previous methods.
+
+Output:
+{
+    "task": {
+        "value": "Stochastic optimization",
+        "quote": "S1"
+    },
+    "data": {
+        "value": "Not specified in abstract",
+        "quote": "S4"
+    },
+    "method": {
+        "value": "Adaptive gradient moment estimation",
+        "quote": "S2"
+    },
+    "results": {
+        "value": "Favorable empirical performance and theoretical convergence",
+        "quote": "S3"
+    }
+}"""
+
 
 output_format = """Return only a valid JSON object, with no Markdown or extra text.
 Use exactly four top-level keys: "task", "data", "method", "results".
@@ -67,7 +247,6 @@ Each must contain two nonempty string fields:
     "quote": a single existing sentence ID, such as "S1".
 Do not copy the original sentence into the quote field.
 Never leave a quote field out, including when data is not specified."""
-
 
 def build_prompt(paper_text):
     prompt = f"""<instruction>{instruction}</instruction>
