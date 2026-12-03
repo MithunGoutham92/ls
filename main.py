@@ -9,6 +9,8 @@ from llm.screener import screen
 from llm.search import build_queries
 from llm.summarizer import summarize
 from llm.utils import load_data
+from arxiv_api import search_arxiv
+
 
 DATA = load_data("cases.json")
 AUDIENCE = "a high school student"
@@ -34,8 +36,9 @@ def review(case):
 def run(command):
     try:
         if command == "search":
-            print("Research question: " + DATA["research_question"])
-            print("Queries:", build_queries(DATA["research_question"]))
+            
+         search_papers()
+
         elif command == "all":
             for case in DATA["cases"]:
                 review(case)
@@ -52,6 +55,31 @@ def run(command):
     except (ValueError, ConnectionError) as error:
         print("Sorry, that did not work. Please try again.", error)
 
+def search_papers():
+    """Generates queries and searches arXiv for real papers."""
+
+    research_question = input("\nEnter your research question: ").strip()
+
+    if not research_question:
+        print("Research question cannot be empty.")
+        return
+
+    print("\nGenerating search queries...")
+    queries = build_queries(research_question)
+
+    print("Queries:", queries)
+
+    print("\nSearching arXiv...")
+    papers = search_arxiv(queries, max_results=50)
+
+    print(f"\nFound {len(papers)} papers.")
+
+    for i, paper in enumerate(papers, start=1):
+        print(f"\nPaper {i}: {paper['title']}")
+        print("Authors:", ", ".join(paper["authors"]))
+        print("Published:", paper["published"])
+        print("Abstract:", paper["abstract"])
+        print("URL:", paper["url"])
 
 def main():
     print("LitScout. Research question: " + DATA["research_question"])

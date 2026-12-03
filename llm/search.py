@@ -24,10 +24,19 @@ instruction = """You are a research assistant.
 You will be given a research question. 
 """
 
-context = """Your task is to generate three to five short search queries that can be used to find relevant papers. 
-Each query should be two to four words long, and should include one weather-related word (like rain, fog, snow) and one or two words related to driving or computer vision (like camera, lidar, detection, autonomous, perception).
-The queries should be broad enough to find relevant papers. A paper matches the query only if it contains every word in the query."""
+context =  """Your task is to generate three to five short search queries
+that can be used to find relevant academic papers.
 
+Each query should be two to four words long.
+Identify the main concepts, technical terms, and important keywords
+from the research question.
+
+Use different combinations of relevant keywords to create queries
+that can help find papers related to the research topic.
+
+Do not introduce unrelated topics or fixed keywords.
+A paper matches a query only if it contains every word in the query.
+"""
 examples = """Example input:
 How do rain, fog and snow affect computer-vision systems for driving?
 
