@@ -21,7 +21,7 @@ The assistant receives a researcher's request as a messy JSON object that looks 
 ```
 
 - `question` is the research question as the researcher **spoke** it, with filler words from speech-to-text input, such as "umm", "like" and "you know".
-- `papers` is optional (it can be empty: `[]`). It holds papers that someone recommended to the researcher: an
+- `papers` is **optional** (it can be empty: `[]`). It holds papers that someone recommended to the researcher: an
   arXiv DOI, or a paper as JSON data with a `doi` and some of `title` and `abstract`, possibly incorrect.
 
 The assistant must:
@@ -33,9 +33,10 @@ The assistant must:
 3. **Rank at least 5 papers.** Show the papers that best match the question in ranked order, best match first. For each
    paper, give its title, its arXiv link, and **why** the researcher should read it. The reason must come from the
    paper's own abstract, not from the LLM's trained memory.
-4. **Use the researcher's papers.** For each paper in `papers`, pull in the missing data if needed (title, abstract, link) from
+    **CLARIFICATION ADDED ON DEC 2**: A researcher-supplied paper need not be in the final list, i.e., if other retrieved papers receive higher relevance rankings, the researcher-supplied paper may be omitted from the ranked results. It must still undergo citation validation, and you should consider explaining to the researcher why it wasn't included.
+5. **Use the researcher's papers.** For each paper in `papers`, pull in the missing data if needed (title, abstract, link) from
    the arXiv API. A paper that fits the question goes into the ranking.
-5. **Check that each citation is real.** For each paper that the researcher included in `papers`, the assistant checks with arXiv that it exists, and tells the researcher one of these:
+6. **Check that each citation is real.** For each paper that the researcher included in `papers`, the assistant checks with arXiv that it exists, and tells the researcher one of these:
    - the paper is real and fits the question, so it is in the ranking;
    - the paper is real but **does not fit** the question, so the assistant ignores it and says briefly why;  
    - the DOI is **broken**: **no paper exists**.
