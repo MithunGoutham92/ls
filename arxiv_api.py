@@ -1,8 +1,12 @@
 
 import urllib.request
 import urllib.parse
+import urllib.error
 import xml.etree.ElementTree as ET
 import re
+import ssl
+
+import certifi
 
 
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
@@ -136,8 +140,24 @@ def request_arxiv(params):
         headers={"User-Agent": "LitScout/1.0"}
     )
 
-    with urllib.request.urlopen(request, timeout=30) as response:
-        xml_data = response.read()
+    # Keep system/custom trust settings and add a portable public CA bundle.
+    # Hostname and certificate-chain verification remain enabled.
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=certifi.where())
+    context.set_alpn_protocols(["http/1.1"])
+
+    try:
+        with urllib.request.urlopen(request, timeout=30, context=context) as response:
+            xml_data = response.read()
+    except urllib.error.URLError as error:
+        if isinstance(error.reason, ssl.SSLCertVerificationError):
+            raise ConnectionError(
+                "Could not verify arXiv's HTTPS certificate. Update certifi in the "
+                "active Python environment. If your network uses a private CA, "
+                "configure its trusted CA bundle with SSL_CERT_FILE. "
+                "Certificate verification has not been disabled."
+            ) from error
+        raise
 
     return parse_arxiv_response(xml_data)
 
