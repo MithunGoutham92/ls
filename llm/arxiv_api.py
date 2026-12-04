@@ -506,7 +506,7 @@ def search_by_title(title, max_results=5):
     return papers[:max_results]
 
 
-def find_papers(queries, exclude_ids, max_per_query=10, max_total=30):
+def find_papers(queries, exclude_ids, max_per_query=5, max_total=5):
     """Runs every search query and joins the results into one list with no repeats.
 
     The next step runs the AI model on every paper in the list, which is slow, so the
