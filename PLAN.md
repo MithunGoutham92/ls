@@ -2,7 +2,7 @@
 
 What we need to build so that `python3 main.py data/request.json` reads one research question (plus optional recommended papers) and prints the five best arXiv papers, with a check of each recommended paper.
 
-File names for code not yet written are suggestions. The full specification, with examples and an arXiv API guide, is in `LitScout_Software_Specification.docx`. Where the two differ, this plan is newer: it was last matched to the code on 3 December 2026 (commit `75c03e6`).
+File names for code not yet written are suggestions. The full specification, with examples and an arXiv API guide, is in `LitScout_Software_Specification.docx`.
 
 ## Progress
 
@@ -79,12 +79,28 @@ No LLM. Uses only `urllib` and `xml.etree.ElementTree`. Wait 3 seconds between r
 |---|---|---|
 | `parse_arxiv_id(reference)` | A DOI such as `"10.48550/arXiv.1706.03762"` | `"1706.03762"`, or `None` if it holds no arXiv ID |
 | `fetch_paper(arxiv_id)` | `"1706.03762"` | Paper, or `None` if arXiv has no such paper |
-| `search_arxiv(query, max_results=10)` | `"snow vehicle detection"` | List of Paper, best match first |
+| `search_arxiv(query, max_results=10)` | `"snow vehicle detection"`, or `"snow vehicle OR rain lidar"` (see OR search below) | List of Paper, best match first |
 | `search_by_title(title, max_results=5)` | A paper's title, or most of it | List of Paper, closest title first |
 | `title_match(title_a, title_b)` | Two titles | A number from 0 (nothing in common) to 1 (the same) |
 | `find_papers(queries, exclude_ids, max_per_query=10, max_total=30)` | List of queries; set of arXiv IDs we already have | List of Paper with no repeats, `source` = `"search"` |
 
-`fetch_paper`, `search_arxiv` and `search_by_title` raise `ConnectionError` if arXiv cannot be reached after 3 tries.
+`fetch_paper`, `search_arxiv` and `search_by_title` raise `ConnectionError` if arXiv cannot be reached after 3 tries. `search_arxiv` and `search_by_title` raise `ValueError` if arXiv refuses the search itself; the message gives arXiv's reason. `fetch_paper` returns `None` for an ID arXiv refuses. `find_papers` skips a query that fails either way.
+
+**OR search.** In a keyword query, words separated by spaces must all appear in a paper. The word `OR`, in capitals, splits the query into separate sets of keywords, and a paper only needs to match one set:
+
+| Query | Sent to arXiv | Finds papers that have |
+|---|---|---|
+| `snow vehicle` | `all:snow AND all:vehicle` | both words |
+| `snow vehicle OR rain lidar` | `(all:snow AND all:vehicle) OR (all:rain AND all:lidar)` | both of the first two words, or both of the last two |
+| `fog OR haze OR smoke` | `(all:fog) OR (all:haze) OR (all:smoke)` | any one of the three words |
+
+- Only `OR` in capitals splits the query. The "or" inside a word such as "ORCA" does not count.
+- Very common words (`the`, `of`, `in`, a small-letter `or`, ...; the list is `COMMON_WORDS`) are left out of every search, because they make arXiv find far fewer papers. `object detection in the snow` is sent as `all:object AND all:detection AND all:snow`.
+- An `OR` with no keywords on one side, as in `OR snow`, is ignored.
+- There is no way to combine one shared word with alternatives. For "snow" with either "vehicle" or "car", repeat the shared word: `snow vehicle OR snow car`.
+- The whole query is still one request to arXiv. `find_papers` uses `search_arxiv`, so the queries passed to it can use `OR` too.
+
+The file follows arXiv's rules: at most one request every 3 seconds, at most 2000 papers per request, and the same request is never sent twice while the program runs (the first answer is saved and reused).
 
 ### `llm/verifier.py` (to write)
 
@@ -123,8 +139,30 @@ Before any test:
 
 - Run every command from the project folder (the one that holds `main.py`).
 - Ollama must be running with the model installed: `ollama pull llama3.2` (once).
-- Tests that contact arXiv need the internet. On a Mac with Python from python.org, run `Install Certificates.command` in the `Applications/Python 3.x` folder once, or every arXiv test fails with "certificate verify failed".
+- Tests that use arXiv API need the internet. On a Mac, do the one-time setup below first.
 - The LLM does not give the same words every time. Check the shape of the answer and whether it makes sense, not the exact wording. Run a test twice before deciding it works.
+
+### Mac setup for arXiv (once per computer)
+
+Python installed from python.org on a Mac cannot make secure connections until its certificates are installed. Without this, every request to arXiv fails with "certificate verify failed". Python installed with Homebrew or Anaconda does not need this step. arXiv itself needs no account, key or password.
+
+1. Find your Python version: `python3 --version` (for example `Python 3.15.0`).
+2. Install the certificates. In Terminal, with your own version number in place of `3.15`:
+
+   ```bash
+   "/Applications/Python 3.15/Install Certificates.command"
+   ```
+
+   Or double-click `Install Certificates.command` in Finder under Applications, in the Python 3.x folder.
+3. Check it worked. From the project folder run `python3 llm/arxiv_api.py`, type `1`, then `1706.03762`. You should see "Attention Is All You Need".
+
+If step 3 fails:
+
+| The error says | Cause | Fix |
+|---|---|---|
+| `certificate verify failed` | Step 2 was not done for the Python that is running | Do step 2. If it still fails, the version in step 1 is different from the folder you used. |
+| `nodename nor servname provided` or `Network is unreachable` | No internet connection | Reconnect, or switch network |
+| `timed out`, `HTTP Error 429` or `HTTP Error 503` | arXiv is slow or is turning requests away | Wait a minute and try again. The program already waits as long as arXiv asks (up to 60 seconds) before its own retries. |
 
 ### Parts that exist
 
@@ -136,6 +174,7 @@ Before any test:
 | arXiv unreachable | `python3 llm/arxiv_api.py` with Wi-Fi off | `1`, then `1706.03762` | After a few seconds, an error that says "arXiv could not be reached". It must not say the paper does not exist. |
 | Search by title | `python3 llm/arxiv_api.py` | `2`, then `attention is all you need` | `1706.03762` on the first line with a match of `1.0` |
 | Search by keywords | `python3 llm/arxiv_api.py` | `3`, then `snow vehicle detection` | Up to five lines, each an arXiv ID and a title about the topic |
+| Search by keywords with OR | `python3 llm/arxiv_api.py` | `3`, then `snow vehicle OR rain lidar` | Up to five lines. Each title is about snow and vehicles, or about rain and lidar (the words can also be in the abstract). |
 | Screening | `python3 llm/screener.py` | A short abstract, a question, and criteria (or press Enter) | `{'decision': 'include' or 'exclude', 'reason': '...'}`. Try one abstract that fits the question and one that clearly does not. |
 | Screening, scored | `python3 score.py screener` | Nothing | A pass or fail for each of the 40 test papers and a total. The total should not drop after a change to the prompt. |
 | Search queries | `python3 llm/search.py` | A research question | A list of 3 to 5 short queries. Today this only works for questions about driving in rain, fog or snow. |
