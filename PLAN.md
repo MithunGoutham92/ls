@@ -2,7 +2,21 @@
 
 What we need to build so that `python3 main.py data/request.json` reads one research question (plus optional recommended papers) and prints the five best arXiv papers, with a check of each recommended paper.
 
-File names for new code are suggestions. The full specification, with examples and an arXiv API guide, is in `LitScout_Software_Specification.docx`.
+File names for code not yet written are suggestions. The full specification, with examples and an arXiv API guide, is in `LitScout_Software_Specification.docx`. Where the two differ, this plan is newer: it was last matched to the code on 3 December 2026 (commit `75c03e6`).
+
+## Progress
+
+| Part | State |
+|---|---|
+| arXiv lookup and search (`llm/arxiv_api.py`) | Done and tested against arXiv |
+| Screening for any topic (`llm/screener.py`) | Done |
+| Ranking (`llm/rank.py`) | Written; needs three fixes before `main.py` can use it (see below) |
+| Summary and plain-English explanation | Done earlier; use as is |
+| Search queries for any topic (`llm/search.py`) | To change |
+| Details (`llm/details.py`) | Small fix needed |
+| Clean up the question (`llm/clarifier.py`) | To write |
+| Check recommended papers (`llm/verifier.py`) | To write |
+| Run everything and print the report (`main.py`) | To rewrite |
 
 ## Flow
 
@@ -11,7 +25,7 @@ File names for new code are suggestions. The full specification, with examples a
 3. `check_citation` checks each recommended paper with arXiv and screens it.
 4. `find_papers` searches arXiv; `screen` keeps the papers that fit. If fewer than 5 fit, search wider (at most 2 more times).
 5. `extract` and `summarize` run on each paper that fits.
-6. `rank_papers` scores and orders them.
+6. `grade_papers` gives each paper a grade from 0 to 100; `rank_papers` puts them in order.
 7. `explain` runs on the top 5.
 8. `format_report` prints the result.
 
@@ -21,11 +35,11 @@ File names for new code are suggestions. The full specification, with examples a
 |---|---|---|
 | `main.py` | Rewrite | `load_request`, `run_pipeline`, `format_report`, `main` |
 | `llm/clarifier.py` | New | `clarify_question` |
-| `llm/arxiv_api.py` | Written, tested against arXiv | `parse_arxiv_id`, `fetch_paper`, `search_arxiv`, `search_by_title`, `find_papers`, `title_match` |
+| `llm/arxiv_api.py` | Done | `parse_arxiv_id`, `fetch_paper`, `search_arxiv`, `search_by_title`, `find_papers`, `title_match` |
 | `llm/verifier.py` | New | `check_citation` |
-| `llm/ranker.py` | New | `score_paper`, `rank_papers` |
+| `llm/rank.py` | Written, needs fixes | `grade_papers`, `rank_papers` |
 | `llm/search.py` | Change | `build_queries` |
-| `llm/screener.py` | Change | `screen` |
+| `llm/screener.py` | Done | `screen` |
 | `llm/details.py` | Small fix | `extract` |
 | `llm/summarizer.py` | Use as is | `summarize` |
 | `llm/explainer.py` | Use as is | `explain` |
@@ -35,14 +49,14 @@ File names for new code are suggestions. The full specification, with examples a
 
 All are plain dicts.
 
-- **Paper**: `arxiv_id`, `title`, `abstract`, `link`, `paper_text`, `source` (`"user"` or `"search"`). Later steps add `screening`, `details`, `summary`, `score`, `why`, `why_quote`, `rank`, `explanation`, `quote`.
+- **Paper**: `arxiv_id`, `title`, `abstract`, `link`, `paper_text`, `source` (`"user"` or `"search"`). Later steps add `screening`, `details`, `summary`, `grade`, `reason`, `rank`, `explanation`, `quote`.
 - **`paper_text`**: the abstract with one numbered sentence per line: `"[S1] ...\n[S2] ..."`. Every LLM function takes this.
 - **CitationCheck**: `doi`, `status`, `message`, `mismatches`, `paper`, `rank`. `status` is `real_fits`, `real_not_fit`, `broken`, or `unchecked` (arXiv could not be reached).
 - **Report**: `original_question`, `clarified_question`, `is_clear`, `note`, `queries`, `citation_checks`, `ranking`, `warnings`.
 
-## Functions to write
+## Functions
 
-### `main.py`
+### `main.py` (to rewrite)
 
 | Function | Input | Output |
 |---|---|---|
@@ -51,13 +65,13 @@ All are plain dicts.
 | `format_report(report)` | Report | The text to print: question, one line per recommended paper, top 5 papers |
 | `main()` | File path from the command line | Prints one report per request |
 
-### `llm/clarifier.py`
+### `llm/clarifier.py` (to write)
 
 | Function | Input | Output |
 |---|---|---|
 | `clarify_question(question)` | The spoken question, filler words included | `{"is_clear": bool, "clarified_question": str, "note": str, "criteria": str}`. `criteria` says which papers to include and exclude; `screen` uses it. |
 
-### `llm/arxiv_api.py`
+### `llm/arxiv_api.py` (done)
 
 No LLM. Uses only `urllib` and `xml.etree.ElementTree`. Wait 3 seconds between requests to arXiv.
 
@@ -72,28 +86,93 @@ No LLM. Uses only `urllib` and `xml.etree.ElementTree`. Wait 3 seconds between r
 
 `fetch_paper`, `search_arxiv` and `search_by_title` raise `ConnectionError` if arXiv cannot be reached after 3 tries.
 
-### `llm/verifier.py`
+### `llm/verifier.py` (to write)
 
 | Function | Input | Output |
 |---|---|---|
 | `check_citation(entry, research_question, criteria)` | One item from `papers`; the clarified question; the criteria | CitationCheck. Never raises. |
 
-### `llm/ranker.py`
+### `llm/rank.py` (written, needs fixes)
 
 | Function | Input | Output |
 |---|---|---|
-| `score_paper(research_question, paper)` | The clarified question; one Paper with `details` and `summary` | `{"score": 0 to 10, "why": str, "sentence": "S3"}` |
-| `rank_papers(research_question, papers, top_n=5)` | The clarified question; the Papers that fit | The same Papers, best first, each with `score`, `why`, `why_quote`, `rank` |
+| `grade_papers(question, paper_list, Grading_Aspect)` | The clarified question; a list of Paper dicts; the name of the key to grade on, normally `"paper_text"` | A dict keyed by the paper's position in the list, starting at 1: `{1: {"grade": 84, "reason": "..."}, 2: {...}}`. `grade` is a whole number from 0 to 100. A paper the LLM could not grade is left out. |
+| `rank_papers(grades_dict)` | The output of `grade_papers` | The same dict, highest grade first |
 
-## Existing functions
+`run_pipeline` then copies each `grade` and `reason` back onto its Paper (position 1 is the first paper in the list), sets `rank`, and keeps the top 5. The `reason` is what the report shows as "why read it"; the quote from `explain` backs it up with a sentence from the abstract.
+
+Fixes needed before `main.py` can import this file:
+
+- **It cannot be imported today.** Line 15 is `import schema`, a package that is not installed and not in `requirements.txt`, so Python stops with `ModuleNotFoundError`. The line is not needed: `schema` is defined further down as an ordinary dict. Remove the import.
+- **Importing it runs the example.** The test code at the bottom (three sample papers, graded by the LLM) is not inside `if __name__ == "__main__":`, so it would run every time `main.py` starts. Move it inside that block.
+- **The grade is not checked to be between 0 and 100.** Add that check, and retry when it fails.
+
+## The five original tools
 
 | Function | Input | Output | What to do |
 |---|---|---|---|
 | `build_queries(research_question)` | The clarified question | List of 3 to 5 short queries | Prompt and checks only accept rain/fog/snow driving queries. Make them work for any topic. |
-| `screen(paper_text, research_question, criteria)` | Numbered abstract; question; criteria | `{"decision": "include" or "exclude", "reason": str}` | Prompt background and examples are about driving in bad weather. Make them general. |
+| `screen(paper_text, research_question, criteria)` | Numbered abstract; question; criteria | `{"decision": "include" or "exclude", "reason": str}` | Nothing. Made general in commit `3480809`. |
 | `extract(paper_text)` | Numbered abstract | `{"task": {"value": str, "quote": str}, "data": {...}, "method": {...}, "results": {...}}` | Can raise `KeyError` or `TypeError` on a bad LLM answer. Retry, then raise only `ValueError`. |
 | `summarize(paper_text)` | Numbered abstract | `"- point [S1]\n- point [S2]\n- point [S3]"` | Nothing |
 | `explain(paper_text, audience)` | Numbered abstract; `"a new student in a research lab"` | `{"explanation": str, "quote": str}` | Nothing |
+
+## How to test each part
+
+Before any test:
+
+- Run every command from the project folder (the one that holds `main.py`).
+- Ollama must be running with the model installed: `ollama pull llama3.2` (once).
+- Tests that contact arXiv need the internet. On a Mac with Python from python.org, run `Install Certificates.command` in the `Applications/Python 3.x` folder once, or every arXiv test fails with "certificate verify failed".
+- The LLM does not give the same words every time. Check the shape of the answer and whether it makes sense, not the exact wording. Run a test twice before deciding it works.
+
+### Parts that exist
+
+| Part | Command | What to type | What you should see |
+|---|---|---|---|
+| Look up a paper | `python3 llm/arxiv_api.py` | `1`, then `10.48550/arXiv.1706.03762` | A dict with the title "Attention Is All You Need" |
+| Broken DOI | `python3 llm/arxiv_api.py` | `1`, then `10.48550/arXiv.2101.99999` | "No paper exists with the ID 2101.99999." |
+| Not an arXiv DOI | `python3 llm/arxiv_api.py` | `1`, then `10.1000/xyz123` | "This is not an arXiv DOI." |
+| arXiv unreachable | `python3 llm/arxiv_api.py` with Wi-Fi off | `1`, then `1706.03762` | After a few seconds, an error that says "arXiv could not be reached". It must not say the paper does not exist. |
+| Search by title | `python3 llm/arxiv_api.py` | `2`, then `attention is all you need` | `1706.03762` on the first line with a match of `1.0` |
+| Search by keywords | `python3 llm/arxiv_api.py` | `3`, then `snow vehicle detection` | Up to five lines, each an arXiv ID and a title about the topic |
+| Screening | `python3 llm/screener.py` | A short abstract, a question, and criteria (or press Enter) | `{'decision': 'include' or 'exclude', 'reason': '...'}`. Try one abstract that fits the question and one that clearly does not. |
+| Screening, scored | `python3 score.py screener` | Nothing | A pass or fail for each of the 40 test papers and a total. The total should not drop after a change to the prompt. |
+| Search queries | `python3 llm/search.py` | A research question | A list of 3 to 5 short queries. Today this only works for questions about driving in rain, fog or snow. |
+| Details | `python3 llm/details.py` | Nothing | A dict with `task`, `data`, `method`, `results`; every `quote` is a sentence of the sample paper |
+| Summary | `python3 llm/summarizer.py` | Nothing | Three lines, each ending in `[S1]`, `[S2]` or `[S3]` |
+| Explanation | `python3 llm/explainer.py` | Nothing | A dict with a plain `explanation` and a `quote` copied from the sample abstract |
+| Ranking | `python3 llm/rank.py` (after the fixes above) | Nothing | Grades for three sample papers. For the question about driving in fog, paper 2 (stereo ranging for driving) should get the highest grade. |
+
+`python3 score.py details`, `summarizer`, `search` and `explainer` work the same way as `python3 score.py screener`. Their test papers are all about driving in bad weather, so they show that a change did not break the original topic. They do not show that a tool works for other topics.
+
+### Parts still to write
+
+Give each new file a test block at the bottom (`if __name__ == "__main__":`), like the other files, so that it can be run on its own.
+
+| Part | Try this | It works when |
+|---|---|---|
+| `build_queries`, after the change | A question about driving in snow, and questions on two unrelated topics, such as "How is machine learning used to find new antibiotics?" | Each gives 3 to 5 queries of 2 to 5 words, about the question that was asked, with no weather words unless the question had them |
+| `extract`, after the fix | `python3 score.py details`, and an abstract of only two sentences | It returns the four details, or stops with `ValueError`. It never stops with `KeyError` or `TypeError`. |
+| `clarify_question` | The README question ("umm so like, how do self-driving cars, you know, see the road when it snows?"), and a vague one ("uh, what about AI and, like, health stuff?") | First: `is_clear` is `True` and the clarified question has no filler words and no new topic. Second: `is_clear` is `False` and `note` says what was unclear. |
+| `check_citation` | Four DOIs with the snow question: `10.48550/arXiv.2008.05402` (real, about vehicles in bad weather), `10.48550/arXiv.1706.03762` (real, about translation), `10.48550/arXiv.2101.99999` (does not exist), `10.1000/xyz123` (not arXiv). Then the first one again with Wi-Fi off. | The statuses are `real_fits`, `real_not_fit`, `broken`, `broken`, and then `unchecked`. Also give the second DOI the title "A paper my advisor told me about": `mismatches` should say the title is different. |
+| `load_request` | The README example file; a file with no `papers` key; a file with no `question`; a file that is not JSON | The first two return a request with `papers` as a list of dicts. The last two stop with a clear `ValueError`. |
+
+### The whole program
+
+Make one input file of each kind the README says will be graded, in the README's format, and run `python3 main.py <file>` on each. Use topics other than driving for at least half of them.
+
+| Kind of input | Example `papers` for the snow question | It passes when |
+|---|---|---|
+| No recommended papers (5 of the 10 graded questions) | `[]` | At least five papers are shown in order, and each is about the question |
+| Recommended papers that are real and fit (3 of 10) | `["10.48550/arXiv.2008.05402"]` | As above. The paper is reported as real, with arXiv's title. It is in the top five, or the report says other papers ranked higher. |
+| Recommended papers that do not fit, or broken DOIs (2 of 10) | `["10.48550/arXiv.1706.03762", {"doi": "10.48550/arXiv.2101.99999", "title": "A paper my advisor told me about"}]` | The first is reported as ignored, with the reason. The second is reported as broken, and its title is not shown anywhere. Five papers from the search are still ranked. |
+
+Check these on every run:
+
+- Open every arXiv link in the report. Each must lead to a real paper with the same title.
+- Every sentence shown in quotation marks can be found, word for word, in that paper's abstract on arXiv.
+- The run finishes. Note how long it takes; the 3-second wait between arXiv requests and the LLM calls add up to several minutes.
 
 ## Rules for all code
 
@@ -117,6 +196,7 @@ arXiv stores maths as LaTeX, so the API returns text such as `modular $A_4$ symm
 
 ## To decide as a team
 
+- Ranking now uses the abstract only. The expected workflow says to rank "using the extracted details and summaries". Do we pass those to `grade_papers` as well?
 - Show exactly 5 papers, or more?
 - Does `main.py` take the input file from the command line?
 - Should `clarify_question` write the screening criteria, or do we use one fixed sentence?
