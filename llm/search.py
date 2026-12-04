@@ -1,191 +1,205 @@
+"""Generate arXiv search keywords from a research question using local Ollama.
 
-"""LS.5 Search: turns the research question into short search queries.
-
-Function: build_queries(research_question)
-
-Input:
-    research_question (str): the question the review is about.
-
-Output:
-    A list of three to five short search queries.
-
-Raises ValueError if the LLM's answer can't be used.
+This module only creates keyword queries; it does not contact arXiv.
 """
+
+import json
+import re
 
 import ollama
 
-if __package__:
-    from .utils import read_json
-else:
-    from utils import read_json
+MODEL = "llama3.2"
+MAX_ATTEMPTS = 3
+
+# Request a stable response shape from Ollama.
+QUERY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "queries": {
+            "type": "array",
+            "items": {"type": "string"},
+        }
+    },
+    "required": ["queries"],
+    "additionalProperties": False,
+}
+
+_STOP_WORDS = {
+    "a", "about", "an", "and", "are", "as", "at", "be", "because", "by",
+    "can", "could", "did", "do", "does", "for", "from", "had", "has", "have",
+    "how", "i", "in", "into", "is", "it", "its", "may", "might", "of", "on",
+    "or", "our", "should", "that", "the", "their", "them", "there", "these",
+    "they", "this", "those", "to", "was", "we", "were", "what", "when", "where",
+    "which", "who", "why", "will", "with", "would", "used", "use", "using",
+    "identify", "identifying", "potential",
+}
+_BOOLEAN_WORDS = {"and", "or", "not"}
 
 
-instruction = """You are an academic literature search assistant.
-Turn the research question into 3 to 5 useful search queries
-for finding relevant research papers on arXiv.
+def _build_prompt(question):
+    """Build a topic-independent prompt for generating focused search queries."""
+    return f'''Create keyword queries for finding academic papers on arXiv.
 
-Do not answer the research question.
-Only generate search queries."""
+Return only a JSON object with exactly one key, "queries". Its value must be a
+list of exactly 4 distinct query strings. Do not return markdown or explanations.
 
+Each query must:
+- contain 2 to 5 words
+- use lowercase words and no punctuation
+- not contain the standalone words and, or, or not
+- be useful for searching paper titles and abstracts
 
-context = """The research topic concerns how rain, fog, and snow
-affect computer-vision and sensor-perception systems for driving.
+Query quality rules:
+- Preserve the central subject and research aim from the question.
+- Make queries varied using close synonyms, established technical terms, or
+  alternate phrasings of the same research topic.
+- Keep every query focused on the question. Do not switch to a neighboring topic
+  just because it shares a word. For example, antibiotic resistance detection
+  is not the same topic as machine-learning-based antibiotic discovery.
+- Do not add unsupported populations, methods, settings, or outcomes.
+- Apply these rules to any research topic, not only the examples.
 
-The goal is to find papers about driving perception under
-adverse weather conditions.
+Example input: How is machine learning used to identify potential new antibiotics?
+Example output: {{"queries": ["machine learning antibiotic discovery", "computational antimicrobial discovery", "antibiotic compound screening", "antimicrobial activity prediction"]}}
 
-Rules:
-1. Generate exactly 5 different search queries.
-2. Each query must contain 2 to 4 words.
-3. Each query must contain one weather word:
-   rain, rainy, rainfall, fog, foggy, snow, or snowy.
-4. Each query must contain one or two driving, vision,
-   perception, or sensor-related words.
-5. Cover rain, fog, and snow across the five queries.
-6. Use a mixture of broad and specific combinations.
-7. Include common terms such as driving, camera, vision,
-   vehicle, and detection.
-8. Also include technical terms such as lidar and fusion.
-9. Prefer words likely to appear in paper titles or abstracts.
-10. Do not make every query overly specific.
-11. Avoid weather forecasting, atmospheric science,
-    radio communication, and unrelated applications.
-12. Do not use punctuation, Boolean operators, or sentences.
-13. Do not repeat queries."""
+Example input: How do self-driving cars detect pedestrians in heavy rain?
+Example output: {{"queries": ["autonomous vehicle pedestrian detection", "rain pedestrian recognition", "adverse weather object detection", "vehicle perception heavy rain"]}}
 
-
-examples = """Research question:
-How do rain, fog and snow affect computer-vision systems for driving?
-
-Output:
-{
-  "queries": [
-    "rain driving camera",
-    "fog autonomous vision",
-    "snow vehicle detection",
-    "rain lidar detection",
-    "fog sensor fusion"
-  ]
-}"""
+Research question: {question}
+'''
 
 
-output_format = """Return only valid JSON with exactly one key named "queries".
-The value must be a list of exactly 5 strings.
+def _validate_queries(queries):
+    """Validate, normalize, and return 3 to 5 unique keyword queries."""
+    if not isinstance(queries, list) or not 3 <= len(queries) <= 5:
+        raise ValueError("The response must contain a JSON list of 3 to 5 queries.")
 
-Each query must contain 2 to 4 words.
-Each query must contain one weather word and one or two
-driving, vision, perception, or sensor-related words.
+    cleaned = []
+    seen = set()
+    for query in queries:
+        if not isinstance(query, str):
+            raise ValueError("Every query must be text.")
 
-Use a mixture of broad and specific queries.
+        query = " ".join(query.strip().lower().split())
+        words = query.split()
+        if not 2 <= len(words) <= 5:
+            raise ValueError(f"Each query must contain 2 to 5 words: {query!r}")
+        if any(not re.fullmatch(r"[a-z0-9]+", word) for word in words):
+            raise ValueError(f"Queries must use words without punctuation: {query!r}")
+        if any(word in _BOOLEAN_WORDS for word in words):
+            raise ValueError(f"Queries must not contain and/or/not: {query!r}")
+        if query in seen:
+            raise ValueError(f"Queries must be distinct; duplicate: {query!r}")
 
-Required format:
-{
-  "queries": [
-    "rain driving camera",
-    "fog autonomous vision",
-    "snow vehicle detection",
-    "rain lidar detection",
-    "fog sensor fusion"
-  ]
-}"""
+        seen.add(query)
+        cleaned.append(query)
 
-
-def build_prompt(research_question):
-    prompt = f"""<instruction>{instruction}</instruction>
-<context>{context}</context>
-<examples>{examples}</examples>
-<output_format>{output_format}</output_format>
-<query>Question: {research_question}
-Output:</query>"""
-    return prompt
+    return cleaned
 
 
-def build_queries(research_question):
-    prompt = build_prompt(research_question)
+def _get_response_text(response):
+    """Get generated text from an Ollama response dict or response object."""
+    if isinstance(response, dict):
+        text = response.get("response")
+    else:
+        text = getattr(response, "response", None)
 
-    weather_words = {
-        "rain", "rainy", "rainfall",
-        "fog", "foggy",
-        "snow", "snowy"
-    }
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Ollama returned an empty or invalid response.")
+    return text.strip()
 
-    domain_words = {
-        "driving", "autonomous", "vehicle", "vehicles",
-        "camera", "vision", "detection", "perception",
-        "lidar", "radar", "fusion", "object",
-        "multimodal", "semantic", "sensor", "sensors",
-        "3d", "segmentation"
-    }
 
-    for attempt in range(3):
-        output = ollama.generate(
-            model="llama3.2",
-            prompt=prompt,
-            format="json",
-            options={"num_predict": 500}
-        )
+def _parse_query_response(raw_text):
+    """Parse the required JSON object, tolerating a bare JSON list too."""
+    parsed = json.loads(raw_text)
 
-        answer = read_json(output.response)
+    # Occasionally a model returns JSON encoded as a JSON string.
+    if isinstance(parsed, str):
+        parsed = json.loads(parsed)
 
-        if isinstance(answer, dict):
-            queries = answer.get("queries")
-
-            if isinstance(queries, list) and len(queries) == 5:
-                valid_queries = True
-                cleaned_queries = []
-
-                for query in queries:
-                    if not isinstance(query, str) or not query.strip():
-                        valid_queries = False
-                        break
-
-                    query = " ".join(
-                        query.lower().strip().split()
-                    )
-                    words = query.split()
-
-                    # Each query must contain 2 to 4 words.
-                    if not 2 <= len(words) <= 4:
-                        valid_queries = False
-                        break
-
-                    # Each query must contain a weather word.
-                    if not set(words) & weather_words:
-                        valid_queries = False
-                        break
-
-                    # Each query must contain one or two domain words.
-                    query_domain = set(words) & domain_words
-
-                    if not 1 <= len(query_domain) <= 2:
-                        valid_queries = False
-                        break
-
-                    # Do not allow duplicate queries.
-                    if query in cleaned_queries:
-                        valid_queries = False
-                        break
-
-                    cleaned_queries.append(query)
-
-                if valid_queries:
-                    return cleaned_queries
-
-        prompt += """
-Your previous response was invalid.
-Generate exactly 5 different queries.
-Each query must contain 2 to 4 words.
-Each query must contain a weather word and one or two
-driving, vision, perception, or sensor-related words.
-Cover rain, fog, and snow.
-Return only valid JSON.
-"""
+    if isinstance(parsed, list):
+        return parsed
+    if isinstance(parsed, dict) and isinstance(parsed.get("queries"), list):
+        return parsed["queries"]
 
     raise ValueError(
-        "Could not generate valid search queries after 3 attempts"
+        "Ollama must return a JSON object with a 'queries' list "
+        "(or a JSON list of query strings)."
     )
 
 
+def build_queries(question):
+    """Return 3 to 5 validated queries, retrying invalid model output.
+
+    Raises ValueError after MAX_ATTEMPTS failed attempts. The caller can then
+    use fallback_query(question).
+    """
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError("question must be a non-empty string.")
+
+    prompt = _build_prompt(question.strip())
+    last_error = None
+
+    for attempt in range(MAX_ATTEMPTS):
+        try:
+            response = ollama.generate(
+                model=MODEL,
+                prompt=prompt,
+                format=QUERY_SCHEMA,
+                options={"temperature": 0},
+            )
+            queries = _parse_query_response(_get_response_text(response))
+            return _validate_queries(queries)
+        except Exception as error:
+            last_error = error
+            if attempt < MAX_ATTEMPTS - 1:
+                prompt += (
+                    "\nThe previous response was invalid. Return exactly one JSON object "
+                    "with a 'queries' array containing 4 distinct query strings. Each "
+                    "query must contain 2 to 5 lowercase words, no punctuation, and "
+                    "no standalone and/or/not. Keep all queries focused on the exact "
+                    "research topic; do not substitute a neighboring topic."
+                )
+
+    raise ValueError(
+        f"Could not generate valid search queries after {MAX_ATTEMPTS} attempts: "
+        f"{last_error}"
+    ) from last_error
+
+
+def fallback_query(question):
+    """Create one simple query from meaningful words, without calling the LLM."""
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError("question must be a non-empty string.")
+
+    words = re.findall(r"[a-z0-9]+", question.lower())
+    keywords = [
+        word for word in words
+        if word not in _STOP_WORDS and word not in _BOOLEAN_WORDS
+    ]
+    if not keywords:
+        keywords = [word for word in words if word not in _BOOLEAN_WORDS]
+    if not keywords:
+        raise ValueError("Could not find usable keywords in the question.")
+
+    return " ".join(keywords[:5])
+
+
 if __name__ == "__main__":
-    question = input("Research question: ")
-    print(build_queries(question))
+    while True:
+        question = input("Research question (or 'quit'): ").strip()
+        if question.lower() in {"quit", "exit"}:
+            break
+        if not question:
+            print("Please enter a non-empty question.")
+            continue
+
+        try:
+            for index, query in enumerate(build_queries(question), start=1):
+                print(f"{index}. {query}")
+        except ValueError as error:
+            print(f"Query generation failed: {error}")
+            try:
+                print("Fallback query:", fallback_query(question))
+            except ValueError as fallback_error:
+                print("Fallback query failed:", fallback_error)
