@@ -28,7 +28,7 @@ instruction = """Explain the paper's main point to the audience above, and back 
  
 context = """
 RULES for "explanation"
-- Three to five short sentences, UNDER 100 WORDS in total, in plain words the audience already knows.
+- Two to five short sentences, UNDER 90 WORDS in total, in plain words the audience already knows.
 - First say what problem the paper is about. Then say what the paper did or found.
 - Spell out every acronym in full, and say in one plain sentence what the term means. YOU MAY ADD a short definition even if the paper does not give one.
 - DO NOT add facts, numbers, causes, or results about this paper that are not in the text.
