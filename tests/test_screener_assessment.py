@@ -1,0 +1,150 @@
+"""Check scope isolation, actual-study evidence and unchanged public contracts."""
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+from llm.screener import (screen, rank_papers, _SCREEN_CACHE, _paper_profile,
+                          _review_scope, _has_concept)
+
+TEXT = "[S1] Background motivation. [S2] We model the requested system."
+
+
+def scope(obj="requested system", aliases=None, intervention="", kind="none", outcomes=""):
+    return json.dumps(dict(required_object=obj, required_intervention=intervention,
+                          required_outcome=outcomes,
+                          object_aliases=aliases or [], intervention_aliases=[intervention] if intervention else [],
+                          intervention_kind=kind))
+
+
+def response(obj="requested system", roles=None, contribution="A model of the requested system",
+             outcomes="Modelled behavior", kind="method", intervention="A learned model"):
+    return SimpleNamespace(response=json.dumps(dict(
+        objective="Model " + obj, research_object=obj,
+        intervention_or_setting=intervention, outcomes=outcomes, contribution=contribution,
+        paper_kind=kind, sentence_roles=roles or {"S1":"background", "S2":"method"})))
+
+
+class AssessmentTests(unittest.TestCase):
+    def setUp(self):
+        _SCREEN_CACHE.clear()
+        _paper_profile.cache_clear()
+
+    def tearDown(self):
+        _SCREEN_CACHE.clear()
+        _paper_profile.cache_clear()
+
+    @patch("llm.screener._review_scope", return_value=scope())
+    @patch("llm.screener.ollama.generate", return_value=response())
+    def test_source_linked_method_support_and_public_contract(self, generate, parsed_scope):
+        answer = screen(TEXT, "A unique review question", "")
+        self.assertEqual(set(answer), {"decision", "reason"})
+        self.assertEqual(answer["decision"], "include")
+        self.assertIn("We model the requested system.", answer["reason"])
+        self.assertNotIn("A unique review question", generate.call_args.kwargs["prompt"])
+        answer["decision"] = "exclude"
+        self.assertEqual(screen(TEXT, "A unique review question", "")["decision"], "include")
+        self.assertEqual(generate.call_count, 1)
+
+    @patch("llm.screener._review_scope")
+    @patch("llm.screener.ollama.generate", return_value=response())
+    def test_same_paper_changes_decision_with_scope_without_reextracting_facts(self, generate, parsed_scope):
+        parsed_scope.side_effect = [scope(), scope("different component")]
+        self.assertEqual(screen(TEXT, "Question A", "")["decision"], "include")
+        self.assertEqual(screen(TEXT, "Question B", "")["decision"], "exclude")
+        self.assertEqual(generate.call_count, 1)
+        self.assertEqual(parsed_scope.call_count, 2)
+
+    @patch("llm.screener._review_scope", return_value=scope())
+    @patch("llm.screener.ollama.generate", return_value=response(roles={"S999":"study"}))
+    def test_fabricated_source_ids_remain_errors_not_exclusions(self, generate, parsed_scope):
+        with self.assertRaises(ValueError): screen(TEXT, "Question", "")
+        self.assertEqual(generate.call_count, 3)
+        self.assertFalse(_SCREEN_CACHE)
+
+    @patch("llm.screener._review_scope", return_value=scope("working hours", intervention="minimum wage", kind="causal_or_setting"))
+    @patch("llm.screener.ollama.generate", return_value=response(
+        "working hours", roles={"S1":"study"}, intervention="daily earnings shocks",
+        outcomes="working hours", contribution="Evidence on daily earnings shocks", kind="empirical"))
+    def test_similar_outcome_does_not_compensate_for_wrong_intervention(self, generate, parsed_scope):
+        answer = screen("We estimate working hours in response to daily earnings shocks.", "Policy effects?", "")
+        self.assertEqual(answer["decision"], "exclude")
+        self.assertIn("minimum wage", answer["reason"])
+
+    @patch("llm.screener._review_scope", return_value=scope("extreme rainfall", aliases=["heavy precipitation"], intervention="machine learning", kind="analytic_approach"))
+    @patch("llm.screener.ollama.generate", return_value=response(
+        "rainfall fields", roles={"S1":"method", "S2":"evaluation"},
+        outcomes="heavy precipitation tails", contribution="Generated precipitation scenarios"))
+    def test_generation_can_support_question_without_final_forecast(self, generate, parsed_scope):
+        text = "We generate rainfall fields. Generated samples preserve heavy precipitation tails."
+        self.assertEqual(screen(text, "Predict extreme rainfall?", "")["decision"], "include")
+
+    @patch("llm.screener._review_scope", return_value=scope("electrolytes"))
+    @patch("llm.screener.ollama.generate", return_value=response(
+        "cathodes", outcomes="electrode voltage", contribution="Cathode selection"))
+    def test_background_keyword_does_not_establish_actual_research_target(self, generate, parsed_scope):
+        text = "Electrolytes motivate better batteries. We model cathodes."
+        self.assertEqual(screen(text, "Discover electrolytes?", "")["decision"], "exclude")
+
+    @patch("llm.screener._review_scope", return_value=scope())
+    @patch("llm.screener.ollama.generate", return_value=response(roles={"S1":"background"}))
+    def test_explicit_study_in_first_sentence_is_not_discarded(self, generate, parsed_scope):
+        text = "We develop a model for the requested system, reducing the experiments needed."
+        self.assertEqual(screen(text, "Question", "")["decision"], "include")
+
+    @patch("llm.screener._review_scope", return_value=scope("wildfire risk", aliases=["fire spread"]))
+    @patch("llm.screener.ollama.generate", return_value=response("fire spread", contribution="A learned simulator of fire spread"))
+    def test_ranking_reuses_actual_contribution_evidence_without_an_extra_model_call(self, generate, parsed_scope):
+        abstract = "Wildfire risk prediction motivates environmental modelling. We build a learned simulator of fire spread."
+        result = rank_papers([dict(title="A learned simulator", abstract=abstract,
+                                  url="https://arxiv.org/abs/2401.00001")], "How can models predict wildfire risk?")
+        self.assertEqual(result["ranked_papers"][0]["matched_sentences"],
+                         ["We build a learned simulator of fire spread."])
+        self.assertEqual(generate.call_count, 1)
+        self.assertTrue(result["needs_more_papers"])
+
+    @patch("llm.screener._review_scope", side_effect=AssertionError("Caller supplied criteria must not be replaced"))
+    @patch("llm.screener.ollama.generate", return_value=SimpleNamespace(response='{"decision":"exclude","reason":"An explicit criterion excludes it."}'))
+    def test_explicit_caller_criteria_keep_existing_route(self, generate, parsed_scope):
+        self.assertEqual(screen(TEXT, "Question", "My explicit criterion")["decision"], "exclude")
+        self.assertEqual(generate.call_count, 1)
+        parsed_scope.assert_not_called()
+        self.assertIn("My explicit criterion", generate.call_args.kwargs["prompt"])
+
+
+
+class ScopeTests(unittest.TestCase):
+    def setUp(self):
+        _review_scope.cache_clear()
+
+    def tearDown(self):
+        _review_scope.cache_clear()
+
+    @patch("llm.screener.ollama.generate")
+    def test_scope_is_parsed_without_paper_and_cached_per_question(self, generate):
+        parsed = dict(required_object="workers", required_intervention="minimum wage",
+                      required_outcome="", object_aliases=["workers"],
+                      intervention_aliases=["minimum wage", "wage floor"], intervention_kind="causal_or_setting")
+        generate.return_value = SimpleNamespace(response=json.dumps(parsed))
+        question = "How does minimum wage affect workers?"
+        self.assertEqual(json.loads(_review_scope(question, "")), parsed)
+        self.assertEqual(json.loads(_review_scope(question, "")), parsed)
+        self.assertEqual(generate.call_count, 1)
+        self.assertNotIn("paper_text", generate.call_args.kwargs["prompt"])
+
+    @patch("llm.screener.ollama.generate")
+    def test_scope_cannot_invent_an_unrequested_condition(self, generate):
+        generate.return_value = SimpleNamespace(response=json.dumps(dict(
+            required_object="Canada", required_intervention="", required_outcome="",
+            object_aliases=["Canada"], intervention_aliases=[], intervention_kind="none")))
+        with self.assertRaises(ValueError): _review_scope("How do models forecast storms?", "")
+        self.assertEqual(generate.call_count, 3)
+
+    def test_concept_grounding_handles_plural_hyphen_and_short_modifiers(self):
+        self.assertTrue(_has_concept("low-paid restaurant workers", "low paid workers"))
+        self.assertTrue(_has_concept("statutory wage-floor reforms", "wage floor"))
+        self.assertFalse(_has_concept("daily earnings shocks", "minimum wage"))
+        self.assertFalse(_has_concept("temperature error", "extreme rainfall"))
+
+
+if __name__ == "__main__":
+    unittest.main()

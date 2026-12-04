@@ -1,0 +1,302 @@
+[
+  {
+    "id": "solid_electrolyte_search",
+    "domain": "Materials",
+    "research_question": "How can AI accelerate solid electrolyte discovery?",
+    "criteria": "",
+    "paper_text": "We train an active-learning model to discover solid electrolytes. Predicted ionic conductivity and phase stability guide synthesis of new electrolyte compositions. Experimental validation identifies fast lithium-ion conductors.",
+    "expected": "include",
+    "expected_fit": "direct",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "electrolyte_conductivity",
+    "domain": "Materials",
+    "research_question": "How can AI accelerate solid electrolyte discovery?",
+    "criteria": "",
+    "paper_text": "We develop a graph neural network predicting ionic conductivity in solid electrolytes. The learned conductivity landscape ranks promising electrolyte compositions for follow-up synthesis.",
+    "expected": "include",
+    "expected_fit": "direct",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "electrolyte_benchmark",
+    "domain": "Materials",
+    "research_question": "How can AI accelerate solid electrolyte discovery?",
+    "criteria": "",
+    "paper_text": "We release a benchmark of solid electrolyte structures and measured ionic conductivities. Machine-learning models are compared on identifying promising solid-state ionic conductors.",
+    "expected": "include",
+    "expected_fit": "methodological",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "electrolyte_transport_method",
+    "domain": "Materials",
+    "research_question": "How can AI accelerate solid electrolyte discovery?",
+    "criteria": "",
+    "paper_text": "We develop a learned surrogate of ion migration barriers in solid-state ionic conductors. The surrogate enables rapid estimates of electrolyte transport and high-throughput screening of electrolyte candidates.",
+    "expected": "include",
+    "expected_fit": "methodological",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "electrolyte_composition_validation",
+    "domain": "Materials",
+    "research_question": "How can AI accelerate solid electrolyte discovery?",
+    "criteria": "",
+    "paper_text": "A Bayesian optimization model proposes inorganic solid electrolyte compositions. Selected candidates are synthesized and their lithium-ion conductivity is measured.",
+    "expected": "include",
+    "expected_fit": "direct",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "magnesium_cathode",
+    "domain": "Materials",
+    "research_question": "How can AI accelerate solid electrolyte discovery?",
+    "criteria": "",
+    "paper_text": "We use artificial intelligence to discover magnesium battery cathode materials. The models predict electrode voltage and capacity, and selected positive-electrode compositions are validated computationally.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "general_cathode",
+    "domain": "Materials",
+    "research_question": "How can AI accelerate solid electrolyte discovery?",
+    "criteria": "",
+    "paper_text": "Machine learning accelerates the search for high-energy lithium-ion battery cathodes. A neural surrogate selects positive-electrode compounds using voltage and structural stability objectives.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "anode_discovery",
+    "domain": "Materials",
+    "research_question": "How can AI accelerate solid electrolyte discovery?",
+    "criteria": "",
+    "paper_text": "We use active learning to select silicon-based anode compositions. Experiments measure charge-storage capacity and expansion of negative electrodes during battery cycling.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "battery_life",
+    "domain": "Materials",
+    "research_question": "How can AI accelerate solid electrolyte discovery?",
+    "criteria": "",
+    "paper_text": "We predict battery remaining useful life from voltage and cycling histories using recurrent neural networks. Evaluation measures errors in the number of cycles before capacity loss.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "electrolyte_background_cathode_task",
+    "domain": "Materials",
+    "research_question": "How can AI accelerate solid electrolyte discovery?",
+    "criteria": "",
+    "paper_text": "Solid electrolytes motivate better all-solid-state batteries. This study uses a graph model to discover compatible cathode compositions, predicting positive-electrode voltage and capacity. All validation concerns the selected cathodes.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "minimum_wage_employment",
+    "domain": "Economics",
+    "research_question": "What does an increase in minimum wage do to employment and working hours among low-wage workers?",
+    "criteria": "",
+    "paper_text": "We estimate how increases in statutory minimum wages affect employment among low-paid restaurant workers. A comparison across policy boundaries measures changes in establishment headcounts.",
+    "expected": "include",
+    "expected_fit": "direct",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "minimum_wage_hours",
+    "domain": "Economics",
+    "research_question": "What does an increase in minimum wage do to employment and working hours among low-wage workers?",
+    "criteria": "",
+    "paper_text": "We study working-hour responses to minimum wage increases among low-wage employees. Linked payroll data identify changes in weekly hours after the wage floor rises.",
+    "expected": "include",
+    "expected_fit": "direct",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "minimum_wage_review",
+    "domain": "Economics",
+    "research_question": "What does an increase in minimum wage do to employment and working hours among low-wage workers?",
+    "criteria": "",
+    "paper_text": "We synthesize evidence on minimum wage increases and low-wage labor demand. The review compares estimated effects on employment, hiring and weekly working hours across studies.",
+    "expected": "include",
+    "expected_fit": "methodological",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "minimum_wage_dataset",
+    "domain": "Economics",
+    "research_question": "What does an increase in minimum wage do to employment and working hours among low-wage workers?",
+    "criteria": "",
+    "paper_text": "We introduce linked records of statutory wage-floor reforms and low-paid workers payroll histories. A benchmark evaluates models estimating reform effects on job retention and weekly hours.",
+    "expected": "include",
+    "expected_fit": "methodological",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "general_wage_inequality",
+    "domain": "Economics",
+    "research_question": "What does an increase in minimum wage do to employment and working hours among low-wage workers?",
+    "criteria": "",
+    "paper_text": "We explain regional wage inequality using differences in education, experience and occupational composition. Estimates decompose the wage distribution across worker groups.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "taxi_labor_supply",
+    "domain": "Economics",
+    "research_question": "What does an increase in minimum wage do to employment and working hours among low-wage workers?",
+    "criteria": "",
+    "paper_text": "We estimate taxi-driver labor supply responses to daily earnings shocks. Trip records reveal how drivers adjust working hours when passenger demand and hourly earnings change.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "temporary_markdowns",
+    "domain": "Economics",
+    "research_question": "What does an increase in minimum wage do to employment and working hours among low-wage workers?",
+    "criteria": "",
+    "paper_text": "We estimate wage markdowns among temporary workers using employer market power and contract duration. The results quantify gaps between worker productivity and hourly pay.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "ai_wage_gaps",
+    "domain": "Economics",
+    "research_question": "What does an increase in minimum wage do to employment and working hours among low-wage workers?",
+    "criteria": "",
+    "paper_text": "We study how exposure to artificial intelligence changes wage gaps across occupations. A model links AI adoption to changes in the earnings distribution.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "fintech_inequality",
+    "domain": "Economics",
+    "research_question": "What does an increase in minimum wage do to employment and working hours among low-wage workers?",
+    "criteria": "",
+    "paper_text": "We investigate the relationship between financial technology adoption and wage inequality. Regional fintech access is linked to the distribution of worker earnings.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "labor_tightness_wages",
+    "domain": "Economics",
+    "research_question": "What does an increase in minimum wage do to employment and working hours among low-wage workers?",
+    "criteria": "",
+    "paper_text": "We estimate how labor-market tightness changes firms wage offers and vacancy durations. Variation in the ratio of vacancies to unemployment explains differences in posted wages.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "ml_extreme_rain",
+    "domain": "Climate",
+    "research_question": "How can machine learning predict extreme rainfall?",
+    "criteria": "",
+    "paper_text": "We train a machine-learning model to predict extreme rainfall from atmospheric observations. Evaluation measures forecast accuracy for future high-intensity precipitation events.",
+    "expected": "include",
+    "expected_fit": "direct",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "climate_emulation",
+    "domain": "Climate",
+    "research_question": "How can machine learning predict extreme rainfall?",
+    "criteria": "",
+    "paper_text": "We develop a machine-learning emulator of a climate model to accelerate large ensembles. The emulator reproduces precipitation distributions and their extreme tails, enabling efficient assessment of rare rainfall behavior.",
+    "expected": "include",
+    "expected_fit": "methodological",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "rainfall_generation",
+    "domain": "Climate",
+    "research_question": "How can machine learning predict extreme rainfall?",
+    "criteria": "",
+    "paper_text": "We propose a generative model of rainfall fields conditioned on atmospheric states. Generated samples preserve heavy precipitation tails and support analysis of extreme rainfall risk. The model generates scenarios rather than forecasts of individual events.",
+    "expected": "include",
+    "expected_fit": "methodological",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "extreme_rain_statistics",
+    "domain": "Climate",
+    "research_question": "How can machine learning predict extreme rainfall?",
+    "criteria": "",
+    "paper_text": "We develop a statistical tail-estimation method for extreme rainfall analysis. The method estimates rare precipitation probabilities from limited observations and supplies calibrated targets for data-driven prediction models.",
+    "expected": "include",
+    "expected_fit": "methodological",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "extreme_rain_benchmark",
+    "domain": "Climate",
+    "research_question": "How can machine learning predict extreme rainfall?",
+    "criteria": "",
+    "paper_text": "We release historical weather inputs paired with future extreme precipitation observations. A benchmark compares learning methods on rare heavy-rain prediction and calibration.",
+    "expected": "include",
+    "expected_fit": "methodological",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "heavy_precipitation_alias",
+    "domain": "Climate",
+    "research_question": "How can machine learning predict extreme rainfall?",
+    "criteria": "",
+    "paper_text": "A convolutional recurrent model predicts future radar sequences. Evaluation reports forecast skill at severe precipitation thresholds and improvements in intense-rain detection.",
+    "expected": "include",
+    "expected_fit": "direct",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "southern_ocean",
+    "domain": "Climate",
+    "research_question": "How can machine learning predict extreme rainfall?",
+    "criteria": "",
+    "paper_text": "We study Southern Ocean circulation and ocean heat transport using a data-driven dynamical model. Evaluation measures reconstruction of ocean currents and heat fluxes.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "temperature_forecasting",
+    "domain": "Climate",
+    "research_question": "How can machine learning predict extreme rainfall?",
+    "criteria": "",
+    "paper_text": "Extreme rainfall and heat waves motivate reliable weather systems. A machine-learning model ingests precipitation histories to predict future near-surface temperature. All reported errors concern the temperature forecasts.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "flood_adaptation",
+    "domain": "Climate",
+    "research_question": "How can machine learning predict extreme rainfall?",
+    "criteria": "",
+    "paper_text": "We compare flood adaptation strategies for coastal communities under externally supplied rainfall scenarios. Optimization selects levee investments and relocation policies to reduce economic losses.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "general_seasonal_forecast",
+    "domain": "Climate",
+    "research_question": "How can machine learning predict extreme rainfall?",
+    "criteria": "",
+    "paper_text": "We use machine learning for seasonal forecasts of air-temperature anomalies. The evaluation compares future temperature errors across seasons and geographic regions.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  }
+]

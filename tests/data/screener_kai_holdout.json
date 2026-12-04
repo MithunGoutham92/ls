@@ -1,0 +1,82 @@
+[
+  {
+    "id": "scope_switch_magnesium_cathode",
+    "domain": "Materials",
+    "research_question": "How can AI discover magnesium battery cathode materials?",
+    "criteria": "",
+    "paper_text": "We use artificial intelligence to discover magnesium battery cathode materials. The models predict electrode voltage and capacity, and selected positive-electrode compositions are validated computationally.",
+    "expected": "include",
+    "expected_fit": "direct",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "scope_switch_taxi_labor_supply",
+    "domain": "Economics",
+    "research_question": "How do daily earnings shocks affect taxi drivers working hours?",
+    "criteria": "",
+    "paper_text": "We estimate taxi-driver labor supply responses to daily earnings shocks. Trip records reveal how drivers adjust working hours when passenger demand and hourly earnings change.",
+    "expected": "include",
+    "expected_fit": "direct",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "scope_switch_temperature_forecasting",
+    "domain": "Climate",
+    "research_question": "How can machine learning forecast near-surface temperature?",
+    "criteria": "",
+    "paper_text": "Extreme rainfall and heat waves motivate reliable weather systems. A machine-learning model ingests precipitation histories to predict future near-surface temperature. All reported errors concern the temperature forecasts.",
+    "expected": "include",
+    "expected_fit": "direct",
+    "source": "Fictional diagnostic abstract aligned to Kai's supplied questions; not an original Kai paper or DOI."
+  },
+  {
+    "id": "portfolio_strategy",
+    "domain": "Climate",
+    "research_question": "How can machine learning predict extreme rainfall?",
+    "criteria": "",
+    "paper_text": "We develop a trading strategy for financial portfolios exposed to extreme asset-price changes. Evaluation measures investment returns and losses of the hedged portfolios.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional held-out scope case; not a Kai DOI or real paper."
+  },
+  {
+    "id": "different_policy",
+    "domain": "Education",
+    "research_question": "How do tutoring programs affect school attendance?",
+    "criteria": "",
+    "paper_text": "We estimate the effects of transport subsidies on school attendance. Subsidized bus passes change students travel costs and reduce school absences.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional held-out scope case; not a Kai DOI or real paper."
+  },
+  {
+    "id": "protein_benchmark",
+    "domain": "Biology",
+    "research_question": "How can machine learning characterize protein function?",
+    "criteria": "",
+    "paper_text": "We release a benchmark of protein sequences with measured functional labels. Learned sequence representations are compared on predicting protein function.",
+    "expected": "include",
+    "expected_fit": "methodological",
+    "source": "Fictional held-out scope case; not a Kai DOI or real paper."
+  },
+  {
+    "id": "human_translation",
+    "domain": "Biology",
+    "research_question": "How can machine learning characterize protein function?",
+    "criteria": "",
+    "paper_text": "A language model predicts translation quality for human-language sentences. Evaluation uses news translation corpora in several languages.",
+    "expected": "exclude",
+    "expected_fit": "unrelated",
+    "source": "Fictional held-out scope case; not a Kai DOI or real paper."
+  },
+  {
+    "id": "governing_model_emulator",
+    "domain": "Climate",
+    "research_question": "How can machine learning predict extreme rainfall?",
+    "criteria": "",
+    "paper_text": "We develop a learned surrogate of an atmospheric circulation simulator. The emulator preserves coupled moisture dynamics and precipitation statistics, making large ensembles of weather scenarios feasible.",
+    "expected": "include",
+    "expected_fit": "methodological",
+    "source": "Fictional held-out scope case; not a Kai DOI or real paper."
+  }
+]
