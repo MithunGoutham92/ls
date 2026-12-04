@@ -86,7 +86,7 @@ No LLM. Uses only `urllib` and `xml.etree.ElementTree`. Wait 3 seconds between r
 
 `fetch_paper`, `search_arxiv` and `search_by_title` raise `ConnectionError` if arXiv cannot be reached after 3 tries. `search_arxiv` and `search_by_title` raise `ValueError` if arXiv refuses the search itself; the message gives arXiv's reason. `fetch_paper` returns `None` for an ID arXiv refuses. `find_papers` skips a query that fails either way.
 
-**OR search.** In a keyword query, words separated by spaces must all appear in a paper. The word `OR`, in capitals, splits the query into separate sets of keywords, and a paper only needs to match one set:
+**Keyword search and OR.** In a keyword query, words separated by spaces must all appear in a paper (in its title, abstract or author list). Very common words (`the`, `of`, `in`, a small-letter `or`, ...; the list is `COMMON_WORDS`) are left out, because they make arXiv find far fewer papers: `object detection in the snow` is sent as `all:object AND all:detection AND all:snow`. The word `OR`, in capitals, splits the query into separate sets of keywords, and a paper only needs to match one set:
 
 | Query | Sent to arXiv | Finds papers that have |
 |---|---|---|
@@ -95,12 +95,11 @@ No LLM. Uses only `urllib` and `xml.etree.ElementTree`. Wait 3 seconds between r
 | `fog OR haze OR smoke` | `(all:fog) OR (all:haze) OR (all:smoke)` | any one of the three words |
 
 - Only `OR` in capitals splits the query. The "or" inside a word such as "ORCA" does not count.
-- Very common words (`the`, `of`, `in`, a small-letter `or`, ...; the list is `COMMON_WORDS`) are left out of every search, because they make arXiv find far fewer papers. `object detection in the snow` is sent as `all:object AND all:detection AND all:snow`.
 - An `OR` with no keywords on one side, as in `OR snow`, is ignored.
 - There is no way to combine one shared word with alternatives. For "snow" with either "vehicle" or "car", repeat the shared word: `snow vehicle OR snow car`.
 - The whole query is still one request to arXiv. `find_papers` uses `search_arxiv`, so the queries passed to it can use `OR` too.
 
-The file follows arXiv's rules: at most one request every 3 seconds, at most 2000 papers per request, and the same request is never sent twice while the program runs (the first answer is saved and reused).
+The file follows arXiv's rules: at most one request every 3 seconds, at most 2000 papers per request, and the same request is never sent twice while the program runs (the first answer is saved and reused). A failed request is tried up to 3 times. When arXiv says it is busy (error 429 or 503), the next try waits as long as arXiv asks, or 20 seconds if it does not say; if arXiv asks for more than 60 seconds, the program gives up at once.
 
 ### `llm/verifier.py` (to write)
 
@@ -162,7 +161,8 @@ If step 3 fails:
 |---|---|---|
 | `certificate verify failed` | Step 2 was not done for the Python that is running | Do step 2. If it still fails, the version in step 1 is different from the folder you used. |
 | `nodename nor servname provided` or `Network is unreachable` | No internet connection | Reconnect, or switch network |
-| `timed out`, `HTTP Error 429` or `HTTP Error 503` | arXiv is slow or is turning requests away | Wait a minute and try again. The program already waits as long as arXiv asks (up to 60 seconds) before its own retries. |
+| `timed out`, `HTTP Error 503` | arXiv is slow or busy | Wait a minute and try again |
+| `too many requests` or `HTTP Error 429` | arXiv counts requests per network address and is turning this one away | Wait a few minutes before running the file again; each run while blocked keeps the block going. If it happens every time, the network may be shared with many people (university Wi-Fi, a VPN, iCloud Private Relay): turn off the VPN or Private Relay, or try another network such as a phone hotspot. |
 
 ### Parts that exist
 
@@ -175,6 +175,8 @@ If step 3 fails:
 | Search by title | `python3 llm/arxiv_api.py` | `2`, then `attention is all you need` | `1706.03762` on the first line with a match of `1.0` |
 | Search by keywords | `python3 llm/arxiv_api.py` | `3`, then `snow vehicle detection` | Up to five lines, each an arXiv ID and a title about the topic |
 | Search by keywords with OR | `python3 llm/arxiv_api.py` | `3`, then `snow vehicle OR rain lidar` | Up to five lines. Each title is about snow and vehicles, or about rain and lidar (the words can also be in the abstract). |
+| Common words in keywords | `python3 llm/arxiv_api.py` | `3`, then `object detection in the snow` | Up to five lines about detecting objects in snow or bad weather. (Before common words were left out, this found almost nothing.) |
+| Wrong menu choice | `python3 llm/arxiv_api.py` | `4`, or just Enter | "Please type 1, 2 or 3." and no request to arXiv |
 | Screening | `python3 llm/screener.py` | A short abstract, a question, and criteria (or press Enter) | `{'decision': 'include' or 'exclude', 'reason': '...'}`. Try one abstract that fits the question and one that clearly does not. |
 | Screening, scored | `python3 score.py screener` | Nothing | A pass or fail for each of the 40 test papers and a total. The total should not drop after a change to the prompt. |
 | Search queries | `python3 llm/search.py` | A research question | A list of 3 to 5 short queries. Today this only works for questions about driving in rain, fog or snow. |
