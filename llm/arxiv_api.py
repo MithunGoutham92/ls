@@ -18,20 +18,21 @@ Why this file is needed:
       2. Find more papers on the researcher's question.
 
 Functions the rest of the program uses:
-    parse_arxiv_id(reference)             gets the arXiv ID out of a DOI           (job 1)
-    fetch_paper(arxiv_id)                 asks arXiv for one paper by its ID       (job 1)
-    title_match(title_a, title_b)         says how alike two titles are            (job 1)
-    search_by_title(title, max_results)   finds papers by their title              (job 1)
-    search_arxiv(query, max_results)      finds papers by keywords                 (job 2)
-    find_papers(queries, exclude_ids)     runs many searches and joins the results (job 2)
+    parse_arxiv_id(reference)             gets the arXiv ID out of a DOI          
+    fetch_paper(arxiv_id)                 asks arXiv for one paper by its ID       
+    title_match(title_a, title_b)         says how alike two titles are            
+    search_by_title(title, max_results)   finds papers by their title              
+    search_arxiv(query, max_results)      finds papers by keywords                 
+    find_papers(queries, exclude_ids)     runs many searches and joins the results 
 
 Helper functions used only inside this file:
     ask_arxiv(params)                     sends a request to arXiv and reads the reply
+    explain_problem(problem)              says in plain words why a request failed
     entry_to_paper(entry)                 turns one paper in the reply into a paper dict
+    run_search(search_query, max_results) sends a finished search and returns the papers
     number_sentences(abstract)            numbers the sentences of an abstract
     simplify(text)                        makes text easy to compare
-
-Each function below says what it does, why we need it, and how it works.
+    title_search(words, max_results)      asks arXiv for titles that contain every word
 
 A paper is a dict:
     arxiv_id (str):   the arXiv ID, such as "1706.03762".
@@ -41,12 +42,20 @@ A paper is a dict:
     paper_text (str): the abstract, one numbered sentence per line ([S1], [S2], ...).
     source (str):     only set by find_papers, to "search".
 
-If arXiv can't be reached (no internet, or arXiv is down), fetch_paper, search_arxiv and
-search_by_title stop with a ConnectionError.
+Each function says below what it raises when arXiv can't be reached or refuses a request.
+
+How this file follows arXiv's rules (https://info.arxiv.org/help/api/user-manual.html):
+    - At most one request every 3 seconds, one at a time (see ask_arxiv).
+    - At most 2000 papers per request (see MAX_PER_REQUEST).
+    - The same question is never sent twice while the program runs: the first answer
+      is kept and reused (see saved_answers).
+    - Papers are looked up with "id_list", as arXiv asks.
 Test it: python3 llm/arxiv_api.py
 """
 import difflib
 import re
+import socket
+import ssl
 import time
 import unicodedata
 import urllib.error
@@ -73,8 +82,20 @@ ATOM = "{http://www.w3.org/2005/Atom}"
 WAIT_SECONDS = 3
 # How many times to try a request before giving up.
 TRIES = 3
+# How long to wait before trying again when arXiv says it is busy and does not say
+# how long to wait.
+BUSY_WAIT_SECONDS = 20
+# The longest we will wait before trying again. If arXiv asks for a longer wait,
+# we stop at once instead of keeping the program waiting.
+MAX_BUSY_WAIT_SECONDS = 60
 # When the last request was sent, so we know how long to wait before the next one.
 last_request_time = 0.0
+# arXiv's rule: at most 2000 papers in one request.
+MAX_PER_REQUEST = 2000
+# Answers arXiv has already given, so we never ask the same question twice.
+# arXiv only adds new papers once a day, so an answer stays correct while the program runs.
+# Each key is the web address we requested; each value is the list of papers in the reply.
+saved_answers = {}
 
 # The three lines below are patterns. A pattern describes what a piece of text must
 # look like, and Python's "re" module checks whether a text fits it.
@@ -94,28 +115,20 @@ REFERENCE = re.compile(rf"(?:{PREFIX})?({ID})(?:v\d+)?", re.IGNORECASE)
 
 
 def parse_arxiv_id(reference):
-    """Gets the arXiv ID out of a DOI.
+    """Gets the arXiv ID out of a DOI, an arXiv web address, or an ID on its own.
 
-    What it does:
-        Takes what the researcher typed for a paper, such as "10.48550/arXiv.1706.03762",
-        and returns just the arXiv ID inside it: "1706.03762".
+    "10.48550/arXiv.1706.03762" and "https://arxiv.org/abs/1706.03762v7" both give
+    "1706.03762". arXiv can only look a paper up by this ID, not by its DOI.
 
-    Why we need it:
-        arXiv can only look a paper up by its arXiv ID, not by its DOI. This is also our
-        first check on a recommended paper: if no arXiv ID can be found in the text, the
-        DOI cannot belong to an arXiv paper.
-
-    How it works:
-        It compares the text with the pattern REFERENCE above. It does not contact arXiv,
-        so it cannot tell whether the paper exists. fetch_paper does that.
+    It only checks the text against the pattern REFERENCE and does not contact arXiv,
+    so it cannot tell whether the paper exists. fetch_paper does that.
 
     Input:
-        reference (str): a DOI such as "10.48550/arXiv.1706.03762". A web address such as
-            "https://arxiv.org/abs/1706.03762v7" or an ID on its own also works.
+        reference (str): a DOI, an arXiv web address, or an arXiv ID.
 
     Output:
         The arXiv ID without its version, such as "1706.03762".
-        None if the text is not an arXiv DOI, address or ID.
+        None if the text holds no arXiv ID, which means the DOI is not an arXiv paper's.
     """
     if not isinstance(reference, str):
         return None
@@ -125,31 +138,79 @@ def parse_arxiv_id(reference):
     return match.group(1)
 
 
+def explain_problem(problem):
+    """Says in plain words why a request to arXiv failed, and what to do about it.
+
+    "arXiv could not be reached" can mean no internet, a setup step missing on this
+    computer, or arXiv being busy, and each has a different fix. problem is the error
+    the last try ended with. Returns one or two sentences (str), followed by Python's
+    own error text in brackets.
+    """
+    # For a connection error, the real cause is stored inside it as "reason".
+    reason = getattr(problem, "reason", problem)
+    details = " (Technical details: " + str(problem) + ")"
+
+    # arXiv answered, but with an error number.
+    if isinstance(problem, urllib.error.HTTPError):
+        if problem.code == 429:
+            cause = ("Cause: arXiv is getting too many requests from this computer or network "
+                     "and asked us to slow down. Wait a few minutes and try again.")
+        elif problem.code >= 500:
+            cause = ("Cause: arXiv's own server has a problem right now (error "
+                     + str(problem.code) + "). Try again in a few minutes.")
+        else:
+            cause = "Cause: arXiv refused the request (error " + str(problem.code) + ")."
+
+    # This computer could not check that it is really talking to arXiv.
+    elif isinstance(reason, ssl.SSLCertVerificationError):
+        cause = ("Cause: Python on this computer cannot make secure connections yet. "
+                 "On a Mac, run \"Install Certificates.command\" in the Applications/Python 3.x "
+                 "folder once. See \"Mac setup for arXiv\" in PLAN.md.")
+
+    # arXiv took too long to answer.
+    elif isinstance(reason, TimeoutError):
+        cause = ("Cause: arXiv did not answer within 30 seconds. The internet connection "
+                 "may be slow, or arXiv may be busy. Try again.")
+
+    # The name "export.arxiv.org" could not be looked up, which nearly always means
+    # this computer is not connected to the internet.
+    elif isinstance(reason, socket.gaierror):
+        cause = ("Cause: this computer does not seem to be connected to the internet. "
+                 "Check the Wi-Fi or network cable and try again.")
+
+    # The reply arrived but was not the XML we expect.
+    elif isinstance(problem, ET.ParseError):
+        cause = ("Cause: arXiv sent a reply that could not be read. This is usually a "
+                 "short-lived problem on arXiv's side. Try again.")
+
+    # Any other failure to connect.
+    else:
+        cause = ("Cause: the connection to arXiv failed. Check the internet connection "
+                 "and try again.")
+
+    return cause + details
+
+
 def ask_arxiv(params):
     """Sends one request to arXiv and returns the papers in its reply.
 
-    What it does:
-        Asks arXiv a question, such as "give me paper 1706.03762", and hands back the
-        papers in the answer.
-
-    Why we need it:
-        Every other function in this file gets its papers through this one. Keeping the
-        waiting and retrying in one place means no function can forget arXiv's rule of
-        one request every 3 seconds.
-
-    How it works:
-        1. It builds a web address that contains the question.
-        2. It waits, if needed, until 3 seconds have passed since the last request.
-        3. It requests the address and reads arXiv's reply.
-        4. If that fails, it tries again, up to 3 times in all.
+    Every other function gets its papers through this one, so arXiv's rules are kept
+    in one place:
+        - An answer arXiv already gave is reused without asking again.
+        - It waits until 3 seconds have passed since the last request.
+        - A failed request is tried up to 3 times. If arXiv says it is busy, it first
+          waits as long as arXiv asks (20 seconds if arXiv does not say), and gives up
+          at once if arXiv asks for more than 60 seconds.
 
     Input:
         params (dict): what to ask for, such as {"id_list": "1706.03762"}.
 
     Output:
-        A list with one item for each paper in the reply. Each item is the part of the
-        reply between <entry> and </entry>. The list is empty if arXiv found nothing.
+        A list with one item for each paper in the reply: the part of the reply between
+        <entry> and </entry>. An empty list if arXiv found nothing.
 
+    Stops with a ValueError if arXiv refused the question (for example, an ID written
+    the wrong way). The message gives arXiv's reason.
     Stops with a ConnectionError if arXiv can't be reached after 3 tries.
     """
     # "global" lets this function change last_request_time, which is set outside it.
@@ -157,6 +218,8 @@ def ask_arxiv(params):
     # Build the full web address. urlencode writes the dict as "name=value&name=value"
     # and replaces characters a web address can't hold (a space becomes "+").
     url = API_URL + "?" + urllib.parse.urlencode(params)
+    if url in saved_answers:
+        return saved_answers[url]
     problem = None
 
     for attempt in range(TRIES):
@@ -171,41 +234,50 @@ def ask_arxiv(params):
             with urllib.request.urlopen(url, timeout=30) as reply:
                 xml_text = reply.read().decode("utf-8")
             # Read the XML and pick out every <entry>.
-            return ET.fromstring(xml_text).findall(ATOM + "entry")
+            entries = ET.fromstring(xml_text).findall(ATOM + "entry")
+            # When arXiv refuses a question, it sends a single entry that holds the
+            # reason instead of a paper. Its <id> contains "/api/errors".
+            if entries and "/api/errors" in entries[0].findtext(ATOM + "id", ""):
+                raise ValueError("arXiv refused the request: "
+                                 + entries[0].findtext(ATOM + "summary", "no reason given"))
+            saved_answers[url] = entries
+            return entries
         except urllib.error.HTTPError as error:
-            # arXiv answered with an error number. 400 means the ID is not written the
-            # way arXiv IDs are, so there is no such paper.
+            # arXiv answered with an error number. 400 means arXiv refused the question
+            # itself (for example, an ID written the wrong way), so trying again won't help.
             if error.code == 400:
-                return []
+                raise ValueError("arXiv refused the request (error 400).") from None
             problem = error  # any other number: arXiv had a problem, so try again
+            # 429 means "too many requests" and 503 means "busy". arXiv wants us to
+            # slow down, so wait longer before the next try. After the last try there
+            # is no next try, so we don't wait at all.
+            if error.code in (429, 503) and attempt < TRIES - 1:
+                # arXiv may say how many seconds to wait, in a part of the reply called
+                # "Retry-After". If it doesn't, we wait BUSY_WAIT_SECONDS.
+                retry_after = error.headers.get("Retry-After", "")
+                if retry_after.isdigit():
+                    busy_wait = int(retry_after)
+                else:
+                    busy_wait = BUSY_WAIT_SECONDS
+                # Trying again sooner than arXiv asked would only be refused again,
+                # so if the wait is too long, stop now.
+                if busy_wait > MAX_BUSY_WAIT_SECONDS:
+                    break
+                time.sleep(busy_wait)
         except (urllib.error.URLError, TimeoutError, ET.ParseError) as error:
             problem = error  # no connection, no answer in time, or a reply we can't read
 
-    raise ConnectionError("arXiv could not be reached: " + str(problem))
+    raise ConnectionError("arXiv could not be reached. " + explain_problem(problem))
 
 
 def number_sentences(abstract):
-    """Puts a numbered label in front of each sentence of an abstract.
+    """Puts [S1], [S2], ... in front of each sentence of an abstract, one per line.
 
-    What it does:
-        Turns "Cameras fail in fog. We test a new sensor." into two lines:
-            [S1] Cameras fail in fog.
-            [S2] We test a new sensor.
-
-    Why we need it:
-        When the AI model says something about a paper, we ask it to name the sentence
-        that backs it up, such as "S2". Our code can then check that the sentence really
-        exists. This is how we stop the model from making things up.
-
-    How it works:
-        It splits the abstract into sentences with split_sentences (from utils.py) and
-        writes [S1], [S2], ... in front of them, one sentence per line.
-
-    Input:
-        abstract (str): the abstract as one piece of text.
-
-    Output:
-        The numbered abstract (str). The rest of the project calls this paper_text.
+    "Cameras fail in fog. We test a new sensor." becomes
+        [S1] Cameras fail in fog.
+        [S2] We test a new sensor.
+    The AI model names the sentence that backs up each claim, such as "S2", so our code
+    can check that the sentence exists. The result (str) is called paper_text.
     """
     lines = []
     for number, sentence in enumerate(split_sentences(abstract), start=1):
@@ -214,29 +286,11 @@ def number_sentences(abstract):
 
 
 def entry_to_paper(entry):
-    """Turns one paper in arXiv's reply into a paper dict.
+    """Turns one paper in arXiv's reply (an item from ask_arxiv) into a paper dict.
 
-    What it does:
-        Picks the ID, title and abstract out of arXiv's reply and puts them into a dict
-        that the rest of the program can use.
-
-    Why we need it:
-        arXiv's reply is written in XML, with far more detail than we need. The rest of
-        the program should not have to know what the reply looks like.
-
-    How it works:
-        1. It reads the <id>, <title> and <summary> (the abstract) of the entry.
-        2. It tidies the title and abstract onto one line each.
-        3. It cuts the arXiv ID out of the <id> and drops the version number.
-        4. It builds the link and the numbered abstract (paper_text).
-
-    Input:
-        entry: one item from the list that ask_arxiv returns.
-
-    Output:
-        A paper dict (described at the top of this file).
-        None if the entry is not a paper. (When something goes wrong, arXiv can send an
-        entry that holds an error message where the paper should be.)
+    This way the rest of the program never has to read arXiv's XML. Returns the paper
+    dict described at the top of this file, or None if the entry is not a paper (arXiv
+    can send an error message where a paper should be).
     """
     entry_id = entry.findtext(ATOM + "id", "")
     # Long titles and abstracts arrive with line breaks in them.
@@ -262,19 +316,10 @@ def entry_to_paper(entry):
 
 
 def fetch_paper(arxiv_id):
-    """Asks arXiv for one paper by its ID.
+    """Asks arXiv for one paper by its ID, and returns its real title, abstract and link.
 
-    What it does:
-        Looks up a single paper and returns its real title, abstract and link.
-
-    Why we need it:
-        This is how we check that a recommended paper exists. If arXiv has no paper with
-        the ID, the DOI is broken. If it has one, we use arXiv's title and abstract, not
-        what the researcher typed, because the researcher's details may be wrong.
-
-    How it works:
-        It asks arXiv for the ID through ask_arxiv. No paper in the reply means the paper
-        does not exist. Otherwise it turns the reply into a paper dict.
+    This is how we check that a recommended paper exists. If it does, use arXiv's title
+    and abstract, not what the researcher typed, which may be wrong.
 
     Input:
         arxiv_id (str): an ID from parse_arxiv_id, such as "1706.03762".
@@ -286,49 +331,27 @@ def fetch_paper(arxiv_id):
     "the paper does not exist": the caller must not call the DOI broken in that case.
     """
     # "id_list" asks arXiv for the paper with this ID.
-    entries = ask_arxiv({"id_list": arxiv_id})
+    try:
+        entries = ask_arxiv({"id_list": arxiv_id})
+    except ValueError:
+        # arXiv refused the ID as badly written, so no paper has this ID.
+        return None
     if not entries:
         return None
     return entry_to_paper(entries[0])
 
 
-def search_arxiv(query, max_results=10):
-    """Searches arXiv for papers that contain all of the given keywords.
+def run_search(search_query, max_results):
+    """Sends a finished search to arXiv and returns the papers it finds, best match first.
 
-    What it does:
-        Sends a few keywords to arXiv and returns the papers it finds, best match first.
-
-    Why we need it:
-        The researcher's recommended papers may not answer their question, and there may
-        be none at all. This is how the program finds papers of its own.
-
-    How it works:
-        1. It splits the query into words.
-        2. It asks arXiv for papers that contain every one of those words.
-        3. It turns each paper in the reply into a paper dict.
-
-    Input:
-        query (str): a few keywords, such as "snow vehicle detection".
-        max_results (int): the most papers to return.
-
-    Output:
-        A list of paper dicts, best match first. An empty list if nothing matches.
-
-    Stops with a ConnectionError if arXiv can't be reached.
+    This is a helper for search_arxiv and title_search, which only differ in the
+    search they build. search_query is in arXiv's own form, such as
+    "all:snow AND all:vehicle". It returns a list of paper dicts.
     """
-    # Split the query into words, keeping only letters and digits.
-    words = re.findall(r"[A-Za-z0-9]+", query)
-    if not words:
-        return []
-    # "snow vehicle detection" becomes "all:snow AND all:vehicle AND all:detection".
-    # "all:" tells arXiv to look for the word anywhere: title, abstract, authors.
-    # "AND" means the paper must have every word.
-    search_query = " AND ".join("all:" + word for word in words)
-
     entries = ask_arxiv({
         "search_query": search_query,
         "start": 0,                   # begin with the first result
-        "max_results": max_results,
+        "max_results": min(max_results, MAX_PER_REQUEST),
         "sortBy": "relevance",        # best match first
     })
 
@@ -340,28 +363,74 @@ def search_arxiv(query, max_results=10):
     return papers
 
 
+# Very common words. arXiv's search does not handle them well: a title search that
+# asks for one of them finds nothing at all, and a keyword search finds far fewer
+# papers ("attention" finds over 100,000, "attention the" finds 55). So we leave them
+# out of every search.
+COMMON_WORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "if", "in",
+    "into", "is", "it", "its", "no", "not", "of", "on", "or", "such", "than", "that",
+    "the", "their", "then", "there", "these", "they", "this", "to", "was", "were",
+    "will", "with",
+}
+
+
+def search_arxiv(query, max_results=10):
+    """Searches arXiv for papers that contain all of the given keywords.
+
+    This is how the program finds papers of its own, when the recommended ones don't
+    answer the question or there are none. The words may be anywhere in a paper's
+    title, abstract or author list. Very common words ("the", "of", ...; see
+    COMMON_WORDS) are left out. The word OR, in capitals, splits the query into
+    separate sets of keywords, and a paper only needs to match one set. The whole
+    query is one request to arXiv.
+
+    Input:
+        query (str): a few keywords, such as "snow vehicle detection", or several sets
+            of them joined by OR, such as "snow vehicle OR rain car".
+        max_results (int): the most papers to return. arXiv allows at most 2000 in one
+            request, so a larger number is lowered to 2000.
+
+    Output:
+        A list of paper dicts, best match first. An empty list if nothing matches.
+
+    Stops with a ConnectionError if arXiv can't be reached.
+    Stops with a ValueError if arXiv refused the search. The message gives arXiv's reason.
+    """
+    # Cut the query wherever OR stands as a whole word in capitals. \b means "the edge
+    # of a word", so the "or" inside "ORCA" or "world" does not count.
+    groups = []
+    for part in re.split(r"\bOR\b", query):
+        words = [word for word in simplify(part).split() if word not in COMMON_WORDS]
+        # Skip empty parts, such as the one left by "OR" at the very start, or a part
+        # made only of common words.
+        if words:
+            # "snow vehicle" becomes "all:snow AND all:vehicle".
+            # "all:" tells arXiv to look for the word anywhere: title, abstract, authors.
+            # "AND" means the paper must have every word.
+            groups.append(" AND ".join("all:" + word for word in words))
+    if not groups:
+        return []
+
+    if len(groups) == 1:
+        search_query = groups[0]
+    else:
+        # "snow vehicle OR rain car" becomes
+        # "(all:snow AND all:vehicle) OR (all:rain AND all:car)".
+        # The brackets keep each part's words together, and "OR" means a paper only
+        # needs to match one part.
+        search_query = " OR ".join("(" + group + ")" for group in groups)
+
+    return run_search(search_query, max_results)
+
+
 def simplify(text):
     """Makes text easy to compare: small letters and digits only, with single spaces.
 
-    What it does:
-        "Modular $A_4$ Symmetry" and "modular A₄ symmetry" both become
-        "modular a 4 symmetry".
-
-    Why we need it:
-        The same title can be typed in many ways. arXiv stores maths in a notation
-        called LaTeX, so a title shown on its website as "A₄" arrives here as "$A_4$",
-        and a researcher will probably type "A4". Without this step the program would
-        think those are different titles.
-
-    How it works:
-        It replaces special characters with plain ones, drops accents, makes all letters
-        small, and turns everything that is not a letter or digit into a space.
-
-    Input:
-        text (str): any text, usually a title.
-
-    Output:
-        The simplified text (str). Use it only for comparing, never for showing.
+    "Modular $A_4$ Symmetry" and "modular A₄ symmetry" both become "modular a 4
+    symmetry". This matters because arXiv writes maths in LaTeX ("$A_4$"), while a
+    researcher will probably type "A4". Use the result only for comparing, never for
+    showing.
     """
     # Split special characters into plain ones: "ö" becomes "o" followed by a separate
     # accent mark, and "₄" becomes "4". ("NFKD" is the name of this way of splitting.)
@@ -375,41 +444,32 @@ def simplify(text):
 def title_match(title_a, title_b):
     """Says how alike two titles are, from 0 (nothing in common) to 1 (the same).
 
-    What it does:
-        Compares two titles and gives a number. 0.9 or more means they are almost
-        certainly the same title.
-
-    Why we need it:
-        To tell the researcher when the title they gave does not match the real title
-        on arXiv, and to pick the right paper out of the results of a title search.
-
-    How it works:
-        It simplifies both titles (see simplify), so capital letters, punctuation and
-        accents are ignored, then measures how much of the text they share.
-
-    Input:
-        title_a (str), title_b (str): the two titles.
-
-    Output:
-        A number from 0 to 1.
+    0.9 or more means they are almost certainly the same title. Capital letters,
+    punctuation and accents are ignored (see simplify). Used to spot a recommended
+    paper whose given title differs from arXiv's, and to pick the right paper out of
+    a title search.
     """
     return difflib.SequenceMatcher(None, simplify(title_a), simplify(title_b)).ratio()
 
 
+def title_search(words, max_results):
+    """Asks arXiv for papers whose title contains every one of the given words.
+
+    This is a helper for search_by_title. It returns a list of paper dicts.
+    """
+    # "ti:" tells arXiv to look in titles only. "AND" means the title must have every word.
+    search_query = " AND ".join("ti:" + word for word in words)
+    return run_search(search_query, max_results)
+
+
 def search_by_title(title, max_results=5):
-    """Finds papers by their title.
+    """Finds papers by their title, closest title first.
 
-    What it does:
-        Takes a title, or most of one, and returns the arXiv papers with the closest
-        titles, closest first.
-
-    Why we need it:
-        Sometimes we have a title but no working DOI. This lets us still find the paper.
-
-    How it works:
-        1. It simplifies the title and splits it into words.
-        2. It asks arXiv for papers whose title contains every one of those words.
-        3. It puts the results in order, closest title first, using title_match.
+    For when we have a title but no working DOI. It asks arXiv for papers whose title
+    has every word of the given title, leaving out common words and words under 3
+    letters, because arXiv finds nothing when those are in a title search. If that
+    finds nothing (for example, a word was misspelled), it tries again with only the
+    three longest words. Then it sorts the results with title_match.
 
     Input:
         title (str): a paper's title, or most of it. Small differences are fine:
@@ -422,53 +482,37 @@ def search_by_title(title, max_results=5):
         title_match(title, paper["title"]) before treating it as the paper you wanted.
 
     Stops with a ConnectionError if arXiv can't be reached.
+    Stops with a ValueError if arXiv refused the search. The message gives arXiv's reason.
     """
-    # "ti:" tells arXiv to look in titles only. Words under 3 letters ("is", "a", "4")
-    # are left out, because arXiv finds nothing when they are in the search.
-    words = [word for word in simplify(title).split() if len(word) >= 3]
+    words = []
+    for word in simplify(title).split():
+        if len(word) >= 3 and word not in COMMON_WORDS and word not in words:
+            words.append(word)
     if not words:
         return []
-    search_query = " AND ".join("ti:" + word for word in words)
 
-    entries = ask_arxiv({
-        "search_query": search_query,
-        "start": 0,                   # begin with the first result
-        "max_results": max_results,
-        "sortBy": "relevance",        # best match first
-    })
+    # Ask for more papers than we need. Several papers can share most of their title
+    # words, and the one we want is not always the first that arXiv returns.
+    papers = title_search(words, max_results * 4)
 
-    papers = []
-    for entry in entries:
-        paper = entry_to_paper(entry)
-        if paper:
-            papers.append(paper)
+    if not papers and len(words) > 3:
+        # Nothing has every word. Try again with only the three longest words.
+        longest = sorted(words, key=len, reverse=True)[:3]
+        papers = title_search(longest, max_results * 4)
 
     # Put the paper whose title is closest to the one asked for first.
     # "key" gives the number to sort by; "reverse=True" puts the highest number first.
     papers.sort(key=lambda paper: title_match(title, paper["title"]), reverse=True)
-    return papers
+    return papers[:max_results]
 
 
 def find_papers(queries, exclude_ids, max_per_query=10, max_total=30):
-    """Runs every search query and joins the results into one list.
+    """Runs every search query and joins the results into one list with no repeats.
 
-    What it does:
-        Searches arXiv once for each query and returns one combined list of papers,
-        with no paper listed twice.
-
-    Why we need it:
-        One search is rarely enough, so the program makes several queries for the same
-        question. The same paper often turns up for more than one query, and some of the
-        papers may be ones the researcher already gave us. The next step uses the AI
-        model on every paper in the list, which is slow, so the list is kept short and
-        free of repeats.
-
-    How it works:
-        1. It calls search_arxiv for each query. If one query fails, it carries on with
-           the others.
-        2. It takes the first result of every query, then the second of every query, and
-           so on, skipping papers it already has.
-        3. It stops when the list is full (max_total).
+    The next step runs the AI model on every paper in the list, which is slow, so the
+    list is kept short. It takes the first result of every query, then the second of
+    every query, and so on, until the list is full, so each query's best matches get
+    in. If one query fails, it carries on with the others.
 
     Input:
         queries (list of str): search queries, such as the output of build_queries.
@@ -482,7 +526,8 @@ def find_papers(queries, exclude_ids, max_per_query=10, max_total=30):
     Output:
         A list of paper dicts with "source" set to "search". No paper appears twice.
 
-    Stops with a ConnectionError only if arXiv could not be reached for any of the queries.
+    Stops with a ConnectionError only if every query failed. The message gives the
+    reason the last one failed.
     """
     results = []  # one list of papers for each query that worked
     problem = None
@@ -490,7 +535,7 @@ def find_papers(queries, exclude_ids, max_per_query=10, max_total=30):
     for query in queries:
         try:
             results.append(search_arxiv(query, max_per_query))
-        except ConnectionError as error:
+        except (ConnectionError, ValueError) as error:
             problem = error  # skip this query and go on with the others
 
     if queries and not results:
@@ -502,8 +547,10 @@ def find_papers(queries, exclude_ids, max_per_query=10, max_total=30):
     seen = set(exclude_ids)  # the IDs to leave out; each paper we keep is added to it
     for position in range(max_per_query):
         for result in results:
-            if position >= len(result) or len(papers) >= max_total:
-                continue
+            if len(papers) >= max_total:
+                return papers  # the list is full
+            if position >= len(result):
+                continue  # this query has no more results; go on to the next query
             paper = result[position]
             if paper["arxiv_id"] in seen:
                 continue
@@ -515,21 +562,53 @@ def find_papers(queries, exclude_ids, max_per_query=10, max_total=30):
 
 
 if __name__ == "__main__":
-    print("1: look up a DOI or arXiv ID   2: search by title   3: search by keywords")
-    choice = input("Choose 1, 2 or 3: ").strip()
-    if choice == "1":
-        reference = input("DOI or arXiv ID: ")
-        arxiv_id = parse_arxiv_id(reference)
-        if arxiv_id is None:
-            print("This is not an arXiv DOI.")
+    try:
+        print("1: look up a DOI or arXiv ID   2: search by title   3: search by keywords")
+        choice = input("Choose 1, 2 or 3: ").strip()
+        if choice == "1":
+            reference = input("DOI or arXiv ID: ")
+            arxiv_id = parse_arxiv_id(reference)
+            if arxiv_id is None:
+                print("This is not an arXiv DOI.")
+            else:
+                print("Asking arXiv... (this can take up to a minute if arXiv is busy)")
+                print(fetch_paper(arxiv_id) or "No paper exists with the ID " + arxiv_id + ".")
+        elif choice == "2":
+            title = input("Title: ")
+            print("Asking arXiv... (this can take up to a minute if arXiv is busy)")
+            papers = search_by_title(title)
+            if not papers:
+                print("No papers found with that title.")
+            for paper in papers:
+                match = round(title_match(title, paper["title"]), 2)
+                print(paper["arxiv_id"], match, paper["title"])
+        elif choice == "3":
+            print("Separate keywords with spaces. Put OR (in capitals) between two sets "
+                  "of keywords to find papers that match either one.")
+            query_for_keywords = input("Keywords: ")
+            query_for_number = input("How many papers to find (default 5): ").strip()
+            # Use the number typed, or 5 if nothing (or not a whole number) was typed.
+            if query_for_number.isdigit() and int(query_for_number) > 0:
+                how_many = int(query_for_number)
+            else:
+                how_many = 5
+            # arXiv gives at most 2000 papers in one request.
+            if how_many > MAX_PER_REQUEST:
+                print("arXiv gives at most " + str(MAX_PER_REQUEST) + " papers at a time, "
+                      "so we will find " + str(MAX_PER_REQUEST) + ".")
+                how_many = MAX_PER_REQUEST
+            print("Asking arXiv... (this can take up to a minute if arXiv is busy)")
+            # Ask for exactly that many: from this one query, and in total.
+            papers = find_papers([query_for_keywords], set(),
+                                 max_per_query=how_many, max_total=how_many)
+            if not papers:
+                print("No papers found with those keywords.")
+            elif len(papers) < how_many:
+                print("arXiv has only " + str(len(papers)) + " papers with those keywords:")
+            for paper in papers:
+                print(paper["arxiv_id"], paper["title"])
         else:
-            print(fetch_paper(arxiv_id) or "No paper exists with the ID " + arxiv_id + ".")
-    elif choice == "2":
-        title = input("Title: ")
-        for paper in search_by_title(title):
-            match = round(title_match(title, paper["title"]), 2)
-            print(paper["arxiv_id"], match, paper["title"])
-    else:
-        query = input("Keywords: ")
-        for paper in find_papers([query], set(), max_per_query=5):
-            print(paper["arxiv_id"], paper["title"])
+            print("Please type 1, 2 or 3. Run the file again to try once more.")
+    except (ConnectionError, ValueError) as error:
+        # Show the cause in plain words instead of Python's long error report.
+        print(error)
