@@ -2,13 +2,80 @@
 
 Function: rank(paper_text)
 
+Features: --- Single-aspect grading: Evaluates papers based on a specified aspect and generates a numerical grade with an explanation.
+          --- Multiple-aspect grading: Evaluates papers across multiple aspects and calculates an average grade.
+          --- Response validation: Validates LLM-generated responses and retries up to three times if necessary.
+          --- Paper ranking: Sorts papers by their overall grades in descending order.
+
+Modular design: Allows users to customize research questions and grading aspects while reusing existing functions.
+
 Input:
-    paper_list: list of the paper's abstracts, [paper1, paper2, paper3...].
+    --- paper_list: list of the paper's abstracts, details and other aspects you want to grading. 
+        Please be in the format leke this:
+        example = [
+                    {
+                    "id": 1,
+                    "source": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                    "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,
+                    "paper_text": "[S1] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                    },
+                    {
+                    "id": 2,
+                    "source": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                    "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                    "paper_text": "[S1] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                    },
+                    {
+                    "id": 3,
+                    "source": "arXiv:2607.07290v2 (https://arxiv.org/abs/2607.07290v2), primary category physics.ao-ph. arXiv metadata is CC0.",
+                    "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                    "paper_text": "[S1] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                    "details" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                    "summary" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                    }
+                ]
+    --- Question: The research question you want to ask.
+    --- Grading_Aspects: A list containing all the aspects you want to grade the essay. 
+        Please be in the format leke this:
+        ["details", "summary", "keywords"]
 
-Output (dict): four keys, title, id, abstract and grades. Each value is a dict with:
+Output (dict): A dict of paper number and grades sorted from highest to lowest
+               The format looks like this:
+               {2: {'title': {'grade': 1,
+                    'reason': 'The paper focuses on stereo ranging for autonomous '
+                         'driving, which is a related but different research '
+                         'objective from driving in foggy days.'},
+                    'paper_text': {'grade': 95,
+                                'reason': 'The paper presents a comprehensive stereo '
+                                        'ranging system that integrates three depth '
+                                        'estimation approaches, including object-centric '
+                                        'Census based template matching, which directly '
+                                        'addresses the research question of how to drive '
+                                        'in foggy days by improving accurate depth '
+                                        'estimation for autonomous vehicle perception '
+                                        'systems.'},
+                    'mean_grade': 48.0},
+                3: {'title': {'grade': 1,
+                            'reason': 'The paper text is completely unrelated to the '
+                                        'research question of driving in foggy days.'},
+                    'paper_text': {'grade': 29,
+                                    'reason': 'The paper focuses on applying a technique for '
+                                            'image resolution enhancement to meteorological '
+                                            'data, which is not directly related to driving '
+                                            'in foggy days.'},
+                    'mean_grade': 15.0},
 
-Every quote must be found in the paper text, word for word.
-Raises ValueError if the LLM's answer can't be used.
+IMPORTANT: HOW TO USE IT:
+--- Grade in your specific aspect: grade_papers(question:str, paper_list:list, Grading_Aspect:str)      
+--- Grade in multiple aspects: grade_multiple_aspects(question:str, paper_list:list, Grading_Aspects:list)
+--- Rank in grades: rank_papers(grades_dict : dict), Remember to change the default index inthis function if you do not want to rank according to mean_grades
+--- Example:
+example_question = "How to drive in foggy days"
+Grading_Aspects = ["title", "paper_text"]
+result = grade_multiple_aspects(example_question, example, Grading_Aspects)
+final = rank_papers(result)
+# pprint.pprint(result)
+pprint.pprint(final, sort_dicts=False)
 """
 
 import ollama
@@ -92,6 +159,8 @@ schema = {
     "required" : ["grade", "reason"]
 }
 
+############# Grading Parts #############
+
 def grade_papers(question:str, paper_list:list, Grading_Aspect:str) -> dict:
 
     grades = {}
@@ -108,8 +177,8 @@ def grade_papers(question:str, paper_list:list, Grading_Aspect:str) -> dict:
                     grade_single["grade"] = answer["grade"]
                     grade_single["reason"] = answer["reason"]
 
-                grades[index + 1] = grade_single
-                break
+                    grades[index + 1] = grade_single
+                    break
             except Exception as e:
                 continue
         else:
@@ -117,9 +186,28 @@ def grade_papers(question:str, paper_list:list, Grading_Aspect:str) -> dict:
     return grades
 
 def rank_papers(grades_dict : dict) -> dict:
-    sorted_papers = dict(sorted(grades_dict.items(), key = lambda x:x[1]["grade"], reverse=True))
+    sorted_papers = dict(sorted(grades_dict.items(), key = lambda x:x[1]["mean_grade"], reverse=True))
     return sorted_papers
 
+def grade_multiple_aspects(question:str, paper_list:list, Grading_Aspects:list) -> dict :
+    all_grades = {}
+    for aspect in Grading_Aspects:
+        grade = grade_papers(question, paper_list, aspect)
+        # Create grades dictionary by ids and aspects, which is all_grades
+        for id, result in grade.items():
+            if id not in all_grades:
+                all_grades[id] = {}
+            all_grades[id][aspect] = result
+    
+
+    for index in all_grades:
+        total = 0
+        for aspect in Grading_Aspects:
+            total += all_grades[index][aspect]["grade"]
+        mean = total / len(Grading_Aspects)
+        all_grades[index]["mean_grade"] = mean
+    return all_grades
+        
 
 ############# Below are Examples Ready for Testing #############
 
@@ -148,7 +236,8 @@ example = [
 ]
 
 example_question = "How to drive in foggy days"
-result = grade_papers(example_question, example, "paper_text")
+Grading_Aspects = ["title", "paper_text"]
+result = grade_multiple_aspects(example_question, example, Grading_Aspects)
 final = rank_papers(result)
-pprint.pprint(result)
+# pprint.pprint(result)
 pprint.pprint(final, sort_dicts=False)
