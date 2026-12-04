@@ -1,0 +1,55 @@
+[
+  {
+    "question": "umm so like, how do self-driving cars, you know, see the road when it snows?",
+    "papers": [
+      "10.48550/arXiv.1706.03762",
+      "10.48550/arXiv.2008.05402",
+      "doi:10.48550/arXiv.1706.03762",
+      {
+        "doi": "10.48550/arXiv.1706.03762",
+        "abstract": "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks"
+      },
+      {
+        "doi": "10.48550/arXiv.1706.03762",
+        "abstract": "We study whales."
+      },
+      {
+        "doi": "10.48550/arXiv.2502.11001",
+        "title": "CL-MFAP: A Contrastive Learning-Based Multimodal Foundation Model for Molecular Property Prediction and Antibiotic Screening"
+      },
+      {
+        "doi": "10.48550/arXiv.2101.99999",
+        "title": "A paper my advisor told me about"
+      },
+      {
+        "doi": "https://doi.org/10.48550/arXiv.1706.03762v5",
+        "title": "attention is all you need!"
+      },
+      {
+        "doi": "10.48550/arXiv.1706.03762",
+        "title": "Transformers for Everyone"
+      },
+      {
+        "doi": "10.48550/arXiv.hep-th/9901001"
+      },
+      {
+        "doi": "10.1109/5.771073",
+        "title": "A journal paper"
+      },
+      {
+        "title": "Attention Is All You Need"
+      },
+      {
+        "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding"
+      },
+      {
+        "title": "Attention Is All"
+      },
+      "10.48550/arXiv.9999.1",
+      {
+        "doi": "10.48550/arXiv.9913.00001"
+      },
+      {}
+    ]
+  }
+]
