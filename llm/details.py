@@ -10,7 +10,8 @@ Output (dict): four keys, task, data, method and results. Each value is a dict w
     quote (str): the sentence of the paper that shows it, copied word for word (without the [S1] tag).
     Sample: {"task": {"value": "3D object detection in fog", "quote": "We detect cars in fog."}, ...}
 
-Every quote must be found in the paper text, word for word.
+Every nonempty quote must be found in the paper text, word for word.
+Missing information is represented by {"value": "Not specified", "quote": ""}.
 Raises ValueError if the LLM's answer can't be used.
 Test it: python3 llm/details.py      Score it: python3 score.py details
 """
@@ -33,13 +34,13 @@ instruction = """You are a precise scientific paper information extractor
                 2. Never invent information or use outside knowledge.
                 3. Each field must contain:
                 - value: a short, accurate summary in your own words.
-                - quote: a sentence label such as [S1] in quotes.
-                4.Only output labels such as [S1] in quotes. Do not output other characters
+                - quote: a sentence label such as "S1", without square brackets.
+                4. For available information, output only a label such as "S1" in quote.
                 5. If information is missing, use:
                 {"value": "Not specified", "quote": ""}
                 6. Return ONLY a valid JSON object. No Markdown or explanations.
-                7. Only output ONE sentence label in quote.
-                8. DO NOT invent an unexisted sentence label.
+                7. Output ONE sentence label in quote, except for missing information.
+                8. Do not invent a sentence label.
                 """
 
 context = """TASK: The main research objective, problem, or question.
@@ -68,7 +69,8 @@ context = """TASK: The main research objective, problem, or question.
 
             4. MISSING INFORMATION
             - Do not invent evidence to fill missing fields.
-            - No empty quote is permitted.
+            - Use {"value": "Not specified", "quote": ""} for missing information.
+            - An empty quote is allowed only with "Not specified".
 
             5. OUTPUT FORMAT
             - Return ONLY a valid JSON object.
@@ -77,7 +79,7 @@ context = """TASK: The main research objective, problem, or question.
             - Each field must contain exactly "value" and "quote".
             - All values must be strings.
             - No Markdown, comments, explanations, or extra keys.
-            - Each quote only have ONE sentence label, DO NOT output several labels. 
+            - Each nonempty quote must contain ONE label without square brackets. 
             """
 
 examples = """
@@ -114,19 +116,20 @@ examples = """
 
 output_format = """Output (dict): four keys, task, data, method and results. Each value is a dict with:
                 value (str): a short phrase in your own words.
-                quote (str): Only the tags, S1, S2.
+                quote (str): One label such as "S1", without brackets, or "" for missing information.
                 Sample: {
                         "task": {"value": "3D object detection in fog", "quote": "S1"}, 
                         "data": {"value": "5,000 foggy road images","quote": "S2"},
-                        "method": {"value": "Attention-based convolutional neural network", "quote": "S3"}
+                        "method": {"value": "Attention-based convolutional neural network", "quote": "S3"},
                         "results": {"value": "92 percent accuracy, 8 percent improvement over baseline", "quote": "S4"}
                         }
 
                 Before responding, verify:
                 - All four fields are present.
                 - Every value and quote is a string.
-                - Every nonempty quote appears exactly in paper_text.
-                - Every value is supported by its quote.
+                - Every nonempty quote identifies an existing sentence label in paper_text.
+                - Empty quotes occur only with "Not specified".
+                - Every specified value is supported by its labeled sentence.
                 - The output is valid JSON.
                 """
 
@@ -142,101 +145,89 @@ Output:</query>"""
     return prompt
 
 def text_to_dict(text):
-    text = text.strip()
+    text = label_sentences(text)
     result = {}
+    parts = re.split(r"\[(S\d+)\]", text)
 
-    if re.match(r"\[S\d+\]", text):
-        # Text already contains sentence labels
-        parts = re.split(r"\[(S\d+)\]", text)
-
-        for i in range(1, len(parts), 2):
-            result[parts[i]] = parts[i + 1].strip()
-
-    else:
-        # Protect common abbreviations
-        text = text.replace("e.g.", "e<dot>g<dot>")
-        text = text.replace("i.e.", "i<dot>e<dot>")
-
-        # Split text into sentences
-        sentences = re.split(r"(?<=[.!?])\s+", text)
-
-        # Convert sentences into a dictionary
-        for i, sentence in enumerate(sentences, start=1):
-            result[f"S{i}"] = sentence.replace("<dot>", ".").strip()
+    for i in range(1, len(parts), 2):
+        label = parts[i]
+        if label in result:
+            raise ValueError(f"Duplicate sentence label: {label}")
+        result[label] = parts[i + 1].strip()
 
     return result
+
 
 def label_sentences(paper_text):
     paper_text = paper_text.strip()
 
-    # Remove existing sentence labels, if any
-    paper_text = re.sub(r"\[S\d+\]\s*", "", paper_text)
+    # Preserve existing labels and original sentence boundaries.
+    if re.match(r"\[S\d+\]", paper_text):
+        return paper_text
 
-    # Protect common abbreviations
+    # Only split text that has not already been labeled.
     paper_text = paper_text.replace("e.g.", "e<dot>g<dot>")
     paper_text = paper_text.replace("i.e.", "i<dot>e<dot>")
     paper_text = paper_text.replace("et al.", "et al<dot>")
-
-    # Split text into sentences
     sentences = re.split(r"(?<=[.!?])\s+", paper_text)
-
-    # Add sentence labels
     result = []
 
     for i, sentence in enumerate(sentences, start=1):
         sentence = sentence.replace("<dot>", ".").strip()
-        result.append(f"[S{i}] {sentence}")
+        if sentence:
+            result.append(f"[S{i}] {sentence}")
 
     return "\n".join(result)
 
+
 def extract(paper_text):
-    # TODO: write this function. The docstring at the top of this file is the contract.
-    # 1. build_prompt(...), call
-    #    ollama.generate(model="llama3.2", prompt=prompt, format="json", options={"num_predict": 500}),
-    #    and read the answer with read_json.
-    # 2. Check it: every key in KEYS is a dict with a str value and a quote that is not empty and is in paper_text, word for word.
-    #    Ask again (up to 3 tries) if it fails, then raise ValueError.
-    # 3. Return a dict with, for each key, {"value": ..., "quote": ...}.
     labeled_paper_text = label_sentences(paper_text)
     dict_paper_text = text_to_dict(labeled_paper_text)
     prompt = build_prompt(labeled_paper_text)
-    valid = False
-    trial = 0
-    require_list = ["task", "data", "method", "results"]
-    while not valid:
-        result = ollama.generate(model='llama3.2', prompt=prompt, format="json", options={"num_predict": 500})
-        # print(result)
-        answer = read_json(result["response"])
-        # print(answer)
 
-        # Try again to up to 3 trials
-        trial += 1
-        if trial > 3:
-            valid = True
-            raise ValueError("Extract Went Wrong")
+    for trial in range(1, 4):
+        try:
+            result = ollama.generate(
+                model="llama3.2", prompt=prompt, format="json",
+                options={"num_predict": 500}
+            )
+            answer = read_json(result["response"])
 
-        # Check it list
-        for require in require_list:
-            if not require in answer.keys():
-                valid = False
-                break
-            elif not answer[require]["quote"]:
-                valid = False
-                break
-            elif answer[require]["quote"][0] != "S":
-                valid = False
-                break
-            elif answer[require]["quote"].count(" ") > 0:
-                valid = False
-                break
-            else:
-                valid = True
-                ind = answer[require]["quote"]
-                answer[require]["quote"] = dict_paper_text[ind]
-        if valid:
-            output = answer
+            if not isinstance(answer, dict) or set(answer) != set(KEYS):
+                raise ValueError("Expected exactly four required fields")
+
+            output = {}
+            for require in KEYS:
+                field = answer[require]
+                if not isinstance(field, dict) or set(field) != {"value", "quote"}:
+                    raise ValueError(f"Invalid structure for {require}")
+
+                value = field["value"]
+                ind = field["quote"]
+                if not isinstance(value, str) or not isinstance(ind, str):
+                    raise ValueError(f"Invalid types for {require}")
+                if not value.strip():
+                    raise ValueError(f"Empty value for {require}")
+
+                if value == "Not specified" and ind == "":
+                    output[require] = {"value": value, "quote": ""}
+                    continue
+
+                if value == "Not specified" or not re.fullmatch(r"S\d+", ind):
+                    raise ValueError(f"Invalid quote label for {require}")
+                if ind not in dict_paper_text:
+                    raise ValueError(f"Unknown sentence label: {ind}")
+
+                quote = dict_paper_text[ind]
+                if not quote or quote not in paper_text:
+                    raise ValueError(f"Quote is not in original paper: {ind}")
+                output[require] = {"value": value, "quote": quote}
+
             return output
-        
+
+        except Exception as e:
+            if trial == 3:
+                raise ValueError("Extract failed after 3 attempts") from e
 
 
 if __name__ == "__main__":
