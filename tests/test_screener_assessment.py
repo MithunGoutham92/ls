@@ -115,9 +115,107 @@ class AssessmentTests(unittest.TestCase):
 class ScopeTests(unittest.TestCase):
     def setUp(self):
         _review_scope.cache_clear()
+        _SCREEN_CACHE.clear()
 
     def tearDown(self):
         _review_scope.cache_clear()
+        _SCREEN_CACHE.clear()
+
+    @staticmethod
+    def valid_scope(obj="storms"):
+        return dict(required_object=obj, required_intervention="", required_outcome="",
+                    object_aliases=[obj], intervention_aliases=[], intervention_kind="none")
+
+    @staticmethod
+    def model_response(value):
+        return SimpleNamespace(response=json.dumps(value))
+
+    @patch("llm.screener.ollama.generate")
+    def test_all_empty_scope_retries_three_times_and_is_not_cached(self, generate):
+        empty = self.valid_scope("")
+        empty["object_aliases"] = []
+        generate.return_value = self.model_response(empty)
+        with self.assertRaisesRegex(ValueError, "3 attempts.*required_object"):
+            _review_scope("How do models forecast storms?", "")
+        self.assertEqual(generate.call_count, 3)
+        self.assertEqual(_review_scope.cache_info().currsize, 0)
+        schema = generate.call_args.kwargs["format"]
+        self.assertIn("required_object", schema["required"])
+        self.assertEqual(schema["properties"]["required_object"]["minLength"], 1)
+        self.assertNotIn("", schema["properties"]["required_object"]["enum"])
+        self.assertIn("", schema["properties"]["required_intervention"]["enum"])
+        self.assertIn("", schema["properties"]["required_outcome"]["enum"])
+
+    @patch("llm.screener.ollama.generate")
+    def test_whitespace_and_missing_object_are_rejected(self, generate):
+        for invalid in ("  \t", None):
+            with self.subTest(required_object=invalid):
+                generate.reset_mock()
+                value = self.valid_scope()
+                if invalid is None:
+                    del value["required_object"]
+                else:
+                    value["required_object"] = invalid
+                generate.return_value = self.model_response(value)
+                with self.assertRaises(ValueError):
+                    _review_scope("How do models forecast storms?", "")
+                self.assertEqual(generate.call_count, 3)
+                self.assertEqual(_review_scope.cache_info().currsize, 0)
+
+    @patch("llm.screener.ollama.generate")
+    def test_empty_then_incomplete_scope_retry_before_accepting_valid_object(self, generate):
+        empty = self.valid_scope("")
+        empty["object_aliases"] = []
+        incomplete = self.valid_scope()
+        del incomplete["required_outcome"]
+        generate.side_effect = list(map(self.model_response,
+                                        [empty, incomplete, self.valid_scope()]))
+        answer = json.loads(_review_scope("How do models forecast storms?", ""))
+        self.assertEqual(answer["required_object"], "storms")
+        self.assertEqual(answer["required_intervention"], "")
+        self.assertEqual(answer["required_outcome"], "")
+        self.assertEqual(generate.call_count, 3)
+        self.assertEqual(_review_scope.cache_info().currsize, 1)
+        self.assertIn("previous scope was empty, incomplete, or invalid",
+                      generate.call_args.kwargs["prompt"])
+
+    @patch("llm.screener.ollama.generate")
+    def test_filler_and_action_only_objects_cannot_survive_normalization(self, generate):
+        for question, invalid in (("Umm how do models forecast storms?", "Umm"),
+                                  ("How can discovery of storms improve?", "discovery")):
+            with self.subTest(required_object=invalid):
+                _review_scope.cache_clear()
+                generate.reset_mock()
+                generate.side_effect = list(map(self.model_response,
+                                                [self.valid_scope(invalid), self.valid_scope()]))
+                answer = json.loads(_review_scope(question, ""))
+                self.assertEqual(answer["required_object"], "storms")
+                self.assertEqual(generate.call_count, 2)
+                self.assertIn("only filler, question or research-action words remained",
+                              generate.call_args.kwargs["prompt"])
+
+    @patch("llm.screener._paper_profile")
+    @patch("llm.screener.ollama.generate")
+    def test_failed_scope_raises_before_screening_not_a_silent_exclusion(self, generate, profile):
+        empty = self.valid_scope("")
+        empty["object_aliases"] = []
+        generate.return_value = self.model_response(empty)
+        with self.assertRaisesRegex(ValueError, "Scope extraction failed"):
+            screen(TEXT, "How do models forecast storms?", "")
+        profile.assert_not_called()
+        self.assertFalse(_SCREEN_CACHE)
+        self.assertEqual(generate.call_count, 3)
+
+    @patch("llm.screener.ollama.generate")
+    def test_scope_can_recover_on_next_call_after_three_failures(self, generate):
+        empty = self.valid_scope("")
+        empty["object_aliases"] = []
+        generate.side_effect = list(map(self.model_response, [empty] * 3 + [self.valid_scope()]))
+        with self.assertRaises(ValueError):
+            _review_scope("How do models forecast storms?", "")
+        answer = json.loads(_review_scope("How do models forecast storms?", ""))
+        self.assertEqual(answer["required_object"], "storms")
+        self.assertEqual(generate.call_count, 4)
 
     @patch("llm.screener.ollama.generate")
     def test_scope_is_parsed_without_paper_and_cached_per_question(self, generate):

@@ -153,12 +153,20 @@ def _review_scope(research_question, criteria):
     This prevents an abstract's own objective from being mistaken for the user's
     requested objective. Only phrases in the supplied review scope are accepted.
     """
-    prompt = f"""Extract three short requirements from this literature-review scope.
+    prompt = f"""Extract the core research object and optional requirements from this literature-review scope.
 Question: {research_question}
 Criteria: {criteria}
-Return JSON strings required_object, required_intervention, required_outcome.
-Copy short EXACT phrases from the question/criteria; use empty string if absent.
-required_object: specific research entity/phenomenon, NOT an action such as discovery
+Return ALL three JSON string fields: required_object, required_intervention, required_outcome.
+required_object is MANDATORY and MUST NOT be empty. Copy the shortest meaningful
+research subject/entity/phenomenon from the question or criteria. Keep compound
+scientific names and model names intact. Do not select a question word, an analytic
+verb, or speech fillers such as umm, uh, so like, or you know as the research object.
+For example, in "Umm, how can models predict volcanic eruptions?", the core object
+is "volcanic eruptions", not "Umm", "models predict", or an empty string.
+Ignore speech fillers when interpreting the question, but copy the actual subject
+phrase as it appears in the supplied scope. Do not invent a subject.
+Only required_intervention and required_outcome may be empty when not stated.
+required_object is a specific entity/phenomenon, NOT an action such as discovery
 or prediction. For a causal question with an explicit population, prefer that population;
 keep the treatment in required_intervention and outcomes in required_outcome.
 required_intervention: required policy, causal exposure, real-world intervention or
@@ -173,8 +181,13 @@ all outcomes. Do not invent requirements. No paper is being assessed at this sta
         for i in range(len(words)):
             for j in range(i, min(i + 8, len(words))):
                 phrases.add(section[words[i].start():words[j].end()].strip(" .?!;:"))
+    object_phrases = sorted(phrase for phrase in phrases if phrase.strip())
+    if not object_phrases:
+        raise ValueError("The review scope must contain a non-empty research question or criteria.")
     schema = {"type": "object", "properties": {
-        **{key: {"type": "string", "enum": sorted(phrases)} for key in fields},
+        "required_object": {"type": "string", "minLength": 1, "enum": object_phrases},
+        **{key: {"type": "string", "enum": sorted(phrases)}
+           for key in ("required_intervention", "required_outcome")},
         **{key: {"type": "array", "items": {"type": "string"}, "maxItems": 4}
            for key in ("object_aliases", "intervention_aliases")},
         "intervention_kind": {"type": "string", "enum": ["causal_or_setting", "analytic_approach", "none"]}},
@@ -195,7 +208,9 @@ all outcomes. Do not invent requirements. No paper is being assessed at this sta
         output = ollama.generate(model="llama3.2", prompt=prompt, format=schema,
                                  options={"num_predict": 250, "temperature": 0})
         answer = read_json(output.response)
-        if (all(isinstance(answer.get(key), str) and answer[key] in phrases for key in fields)
+        if (isinstance(answer.get("required_object"), str)
+                and bool(answer["required_object"].strip())
+                and all(isinstance(answer.get(key), str) and answer[key] in phrases for key in fields)
                 and all(isinstance(answer.get(key), list)
                         and all(isinstance(value, str) and value.strip() for value in answer[key])
                         for key in ("object_aliases", "intervention_aliases"))
@@ -206,14 +221,20 @@ all outcomes. Do not invent requirements. No paper is being assessed at this sta
             action_words = {"discovery", "discover", "prediction", "predict", "forecasting", "forecast",
                             "analysis", "estimation", "estimate", "identification", "generation",
                             "screening", "detection", "classification", "acceleration", "improvement",
-                            "effects", "effect", "impact", "study", "research", "of", "on", "for", "to"}
+                            "effects", "effect", "impact", "study", "research", "of", "on", "for", "to",
+                            "um", "umm", "uh", "erm", "so", "like", "you", "know", "i", "we",
+                            "how", "what", "which", "why", "can", "could", "would", "should",
+                            "do", "does", "did", "is", "are", "a", "an", "the", "please", "want"}
             words = result["required_object"].split()
             while words and words[0].casefold().strip(".,?!") in action_words:
                 words.pop(0)
             while words and words[-1].casefold().strip(".,?!") in action_words:
                 words.pop()
-            if words:
-                result["required_object"] = " ".join(words)
+            if not words:
+                prompt += ("\nInvalid required_object: only filler, question or research-action words "
+                           "remained. Return the actual non-empty research subject from the question.")
+                continue
+            result["required_object"] = " ".join(words)
             head = _concept_tokens(result["required_object"])[-1:] or []
             result["object_aliases"] = [alias for alias in result["object_aliases"]
                 if len(_concept_tokens(alias)) > 1 or _concept_tokens(alias) == head]
@@ -221,8 +242,10 @@ all outcomes. Do not invent requirements. No paper is being assessed at this sta
                 result["intervention_aliases"] = [alias for alias in result["intervention_aliases"]
                                                   if len(_concept_tokens(alias)) > 1]
             return json.dumps(result)
-        prompt += "\nCopy only short literal phrases from the given question/criteria; do not paraphrase or invent requirements."
-    raise ValueError("The model could not extract the supplied review scope after 3 attempts.")
+        prompt += ("\nThe previous scope was empty, incomplete, or invalid. Return ALL required fields. "
+                   "required_object MUST be a non-empty research subject copied from the question/criteria. "
+                   "Only genuinely absent intervention/outcome fields may be empty. Do not invent requirements.")
+    raise ValueError("Scope extraction failed after 3 attempts: required_object must be a non-empty research subject and all required scope fields must be valid.")
 
 
 _explicit_instruction = """You screen academic abstracts for a literature review on any topic. Read the entire abstract and decide whether it fits the CURRENT research question and criteria. Return one decision and one short, evidence-based reason."""
