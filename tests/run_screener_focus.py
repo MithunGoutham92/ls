@@ -25,7 +25,10 @@ def main():
         try:
             answer = screen(case["paper_text"], case["research_question"], case["criteria"])
             result = dict(case, answer=answer, passed=answer["decision"] == case["expected"])
-            cached = getattr(screener, "_SCREEN_CACHE", {}).get((case["paper_text"], case["research_question"], case["criteria"]))
+            key = (case["paper_text"], case["research_question"], case["criteria"])
+            if hasattr(screener, "_assessment_key"):
+                key = screener._assessment_key(*key)
+            cached = getattr(screener, "_SCREEN_CACHE", {}).get(key)
             if cached is not None:
                 result["assessment"] = json.loads(cached)
         except Exception as error:

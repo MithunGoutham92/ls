@@ -146,8 +146,36 @@ def _has_concept(text, concept):
     return False
 
 
-@lru_cache(maxsize=64)
+class ScopeExtractionError(ValueError):
+    """The shared review scope is unusable; stop the batch, not exclude papers."""
+
+
+def _clean_question(question):
+    """Remove speech fillers without deleting meaningful uses of words like 'like'."""
+    if not isinstance(question, str):
+        raise ValueError("research_question must be a nonempty string.")
+    question = " ".join(question.split())
+    while True:
+        cleaned = re.sub(r"^(?:um+|uh+|erm|so(?:\s+like)?|you\s+know)\b[\s,;:.-]*", "", question, flags=re.I)
+        if cleaned == question:
+            break
+        question = cleaned
+    question = re.sub(r",\s*(?:um+|uh+|you\s+know)\s*,\s*", " ", question, flags=re.I)
+    question = " ".join(question.split()).strip()
+    question = re.sub(r"^(how|what|which|why|can|does|do)\b", lambda m: m[0].lower(), question, flags=re.I)
+    if not question or not re.search(r"[^\W_]", question):
+        raise ValueError("research_question must contain research terms, not only fillers or punctuation.")
+    return question
+
+
 def _review_scope(research_question, criteria):
+    if not isinstance(criteria, str):
+        raise ValueError("criteria must be a string.")
+    return _extract_review_scope(_clean_question(research_question), criteria)
+
+
+@lru_cache(maxsize=64)
+def _extract_review_scope(research_question, criteria):
     """Fix review requirements BEFORE any paper is visible; reuse per question.
 
     This prevents an abstract's own objective from being mistaken for the user's
@@ -181,7 +209,8 @@ all outcomes. Do not invent requirements. No paper is being assessed at this sta
         for i in range(len(words)):
             for j in range(i, min(i + 8, len(words))):
                 phrases.add(section[words[i].start():words[j].end()].strip(" .?!;:"))
-    object_phrases = sorted(phrase for phrase in phrases if phrase.strip())
+    phrases = {phrase for phrase in phrases if not phrase or _concept_tokens(phrase)}
+    object_phrases = sorted(phrase for phrase in phrases if _concept_tokens(phrase))
     if not object_phrases:
         raise ValueError("The review scope must contain a non-empty research question or criteria.")
     schema = {"type": "object", "properties": {
@@ -190,7 +219,7 @@ all outcomes. Do not invent requirements. No paper is being assessed at this sta
            for key in ("required_intervention", "required_outcome")},
         **{key: {"type": "array", "items": {"type": "string"}, "maxItems": 4}
            for key in ("object_aliases", "intervention_aliases")},
-        "intervention_kind": {"type": "string", "enum": ["causal_or_setting", "analytic_approach", "none"]}},
+        "intervention_kind": {"type": "string", "enum": ["causal", "setting", "causal_or_setting", "analytic_approach", "none"]}},
         "required": [*fields, "object_aliases", "intervention_aliases", "intervention_kind"],
         "additionalProperties": False}
     prompt += ("\nAlso return object_aliases and intervention_aliases: up to four precise synonymous "
@@ -203,20 +232,29 @@ all outcomes. Do not invent requirements. No paper is being assessed at this sta
                "measured by job counts; working hours = hours worked; extreme rainfall = severe "
                "precipitation; solid electrolyte = solid-state ionic conductor. These are examples "
                "of concept names, not required topics or field exclusions. "
-               "Also give intervention_kind: causal_or_setting, analytic_approach, or none.")
+               "Also give intervention_kind: causal for a policy/treatment/exposure; setting for an application or environment; analytic_approach for implementation technology; none if absent. Do not label an application setting as a causal treatment. Prefer established technical equivalents and noun/adjective variants when giving setting aliases.")
     for attempt in range(3):
         output = ollama.generate(model="llama3.2", prompt=prompt, format=schema,
                                  options={"num_predict": 250, "temperature": 0})
         answer = read_json(output.response)
         if (isinstance(answer.get("required_object"), str)
-                and bool(answer["required_object"].strip())
+                and bool(_concept_tokens(answer["required_object"]))
                 and all(isinstance(answer.get(key), str) and answer[key] in phrases for key in fields)
                 and all(isinstance(answer.get(key), list)
                         and all(isinstance(value, str) and value.strip() for value in answer[key])
                         for key in ("object_aliases", "intervention_aliases"))
-                and answer.get("intervention_kind") in ("causal_or_setting", "analytic_approach", "none")):
+                and answer.get("intervention_kind") in ("causal", "setting", "causal_or_setting", "analytic_approach", "none")
+                and (answer["intervention_kind"] not in ("causal", "setting", "causal_or_setting")
+                     or bool(answer["required_intervention"].strip()))):
             result = {**{key: answer[key].strip() for key in fields},
                       **{key: answer[key] for key in ("object_aliases", "intervention_aliases", "intervention_kind")}}
+            # A goal after improve/support/enable/perform is an application,
+            # not an external treatment. Preserve genuine policies/exposures.
+            intervention = result["required_intervention"]
+            if intervention and re.search(
+                    r"\b(?:improve|support|enable|perform|facilitate)\s+(?:the\s+)?"
+                    + re.escape(intervention) + r"(?:\b|$)", research_question, re.I):
+                result["intervention_kind"] = "setting"
             # Keep entity requirements separate from generic research-action words.
             action_words = {"discovery", "discover", "prediction", "predict", "forecasting", "forecast",
                             "analysis", "estimation", "estimate", "identification", "generation",
@@ -230,7 +268,7 @@ all outcomes. Do not invent requirements. No paper is being assessed at this sta
                 words.pop(0)
             while words and words[-1].casefold().strip(".,?!") in action_words:
                 words.pop()
-            if not words:
+            if not words or not _concept_tokens(" ".join(words)):
                 prompt += ("\nInvalid required_object: only filler, question or research-action words "
                            "remained. Return the actual non-empty research subject from the question.")
                 continue
@@ -245,7 +283,34 @@ all outcomes. Do not invent requirements. No paper is being assessed at this sta
         prompt += ("\nThe previous scope was empty, incomplete, or invalid. Return ALL required fields. "
                    "required_object MUST be a non-empty research subject copied from the question/criteria. "
                    "Only genuinely absent intervention/outcome fields may be empty. Do not invent requirements.")
-    raise ValueError("Scope extraction failed after 3 attempts: required_object must be a non-empty research subject and all required scope fields must be valid.")
+    raise ScopeExtractionError("Scope extraction failed after 3 attempts: required_object must be a non-empty research subject and all required scope fields must be valid.")
+
+
+# Preserve the private cache inspection API used by regression checks.
+_review_scope.cache_clear = _extract_review_scope.cache_clear
+_review_scope.cache_info = _extract_review_scope.cache_info
+
+
+def _assessment_key(paper_text, question, criteria):
+    if not isinstance(paper_text, str) or not paper_text.strip():
+        raise ValueError("paper_text must contain an abstract.")
+    if not isinstance(criteria, str):
+        raise ValueError("criteria must be a string.")
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError("research_question must be a nonempty string.")
+    return (paper_text, _clean_question(question) if not criteria.strip() else question, criteria)
+
+
+def _setting_matches(sentences, concept):
+    """Require all setting terms in one source sentence, allowing adjective forms.
+
+    Policies use the stricter phrase matcher; this fallback is only for settings.
+    It handles reordered descriptions without dropping a requested qualifier.
+    """
+    terms = _concept_tokens(concept)
+    return bool(terms) and any(all(any(a == b or (min(len(a), len(b)) >= 4
+        and (a.startswith(b) or b.startswith(a))) for b in _concept_tokens(sentence))
+        for a in terms) for sentence in sentences)
 
 
 _explicit_instruction = """You screen academic abstracts for a literature review on any topic. Read the entire abstract and decide whether it fits the CURRENT research question and criteria. Return one decision and one short, evidence-based reason."""
@@ -302,7 +367,8 @@ def _assess(paper_text, research_question, criteria):
     them. Its key includes the complete question and criteria to prevent scope
     leakage. Ranking can reuse the same evidence without another model call.
     """
-    key = (paper_text, research_question, criteria)
+    key = _assessment_key(paper_text, research_question, criteria)
+    research_question = key[1]
     if key in _SCREEN_CACHE:
         _SCREEN_CACHE.move_to_end(key)
         return json.loads(_SCREEN_CACHE[key])
@@ -355,16 +421,19 @@ def _assess(paper_text, research_question, criteria):
             matched.append((concept.strip(), words))
     # Outcome measures in causal questions may use short unit names (e.g. weekly
     # versus working hours); the policy evidence remains independently mandatory.
-    if scope.get("intervention_kind") == "causal_or_setting":
+    if scope.get("intervention_kind") in ("causal", "causal_or_setting"):
         for outcome in re.split(r"\b(?:and|or)\b|[,;]", outcome_text):
             words = concept_words(outcome)
             if words and words[-1] in source_words and words[-1] in fact_words:
                 matched.append((outcome.strip(), [words[-1]]))
     intervention_terms = [scope["required_intervention"], *scope.get("intervention_aliases", [])]
-    intervention_required = (scope.get("intervention_kind") == "causal_or_setting"
+    intervention_required = (scope.get("intervention_kind") in ("causal", "setting", "causal_or_setting")
                              and bool(scope["required_intervention"]))
     intervention_match = not intervention_required or any(
         _has_concept(active_text, term) for term in intervention_terms if term)
+    if not intervention_match and scope.get("intervention_kind") == "setting":
+        intervention_match = any(_setting_matches([sentences[i] for i in active_ids], term)
+                                 for term in intervention_terms if term)
     included = bool(matched) and intervention_match
     kind = profile["paper_kind"]
     fit = ("methodological" if kind in ("method", "dataset", "benchmark", "review") else "direct") if included else "unrelated"
@@ -540,7 +609,7 @@ def rank_papers(papers, research_question, criteria="", top_k=None, min_results=
         seen.add(identifier)
         prepared.append((index, normalized))
 
-    query_terms = set(_tokens(research_question))
+    query_terms = set(_tokens(_clean_question(research_question)))
     if not query_terms:
         query_terms = set(re.findall(r"[^\W_]+", research_question.casefold()))
     documents = [Counter(_tokens(p["title"]) * 2 + _tokens(p["abstract"]))
@@ -558,6 +627,10 @@ def rank_papers(papers, research_question, criteria="", top_k=None, min_results=
         paper_text = "\n".join(f"[S{n}] {s}" for n, s in enumerate(sentences, 1))
         try:
             decision = screen(paper_text, research_question, criteria)
+        except ScopeExtractionError:
+            # Every paper shares this scope. Do not retry the same invalid scope
+            # hundreds of times or misreport it as per-paper irrelevance.
+            raise
         except ValueError as error:
             errors.append({"input_index": index, "title": paper["title"], "error": str(error)})
             continue
@@ -568,7 +641,7 @@ def rank_papers(papers, research_question, criteria="", top_k=None, min_results=
         score = _bm25_score(document, sum(document.values()), average_length, query_terms, idf)
         # Keep original text for every displayed source snippet.
         snippets = [sentence for sentence in sentences if sentence in paper["abstract"]]
-        cached = _SCREEN_CACHE.get((paper_text, research_question, criteria))
+        cached = _SCREEN_CACHE.get(_assessment_key(paper_text, research_question, criteria))
         assessment = json.loads(cached) if cached is not None else {}
         if (assessment.get("decision") == decision["decision"]
                 and assessment.get("reason") == decision["reason"] and assessment.get("evidence_ids")):

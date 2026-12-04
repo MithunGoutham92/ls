@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 from llm.screener import (screen, rank_papers, _SCREEN_CACHE, _paper_profile,
-                          _review_scope, _has_concept)
+                          _review_scope, _has_concept, _clean_question, _setting_matches, ScopeExtractionError)
 
 TEXT = "[S1] Background motivation. [S2] We model the requested system."
 
@@ -148,7 +148,7 @@ class ScopeTests(unittest.TestCase):
 
     @patch("llm.screener.ollama.generate")
     def test_whitespace_and_missing_object_are_rejected(self, generate):
-        for invalid in ("  \t", None):
+        for invalid in ("  \t", ",", None):
             with self.subTest(required_object=invalid):
                 generate.reset_mock()
                 value = self.valid_scope()
@@ -158,7 +158,7 @@ class ScopeTests(unittest.TestCase):
                     value["required_object"] = invalid
                 generate.return_value = self.model_response(value)
                 with self.assertRaises(ValueError):
-                    _review_scope("How do models forecast storms?", "")
+                    _review_scope("How do models forecast storms , safely?", "")
                 self.assertEqual(generate.call_count, 3)
                 self.assertEqual(_review_scope.cache_info().currsize, 0)
 
@@ -191,8 +191,11 @@ class ScopeTests(unittest.TestCase):
                 answer = json.loads(_review_scope(question, ""))
                 self.assertEqual(answer["required_object"], "storms")
                 self.assertEqual(generate.call_count, 2)
-                self.assertIn("only filler, question or research-action words remained",
-                              generate.call_args.kwargs["prompt"])
+                if invalid == "discovery":
+                    self.assertIn("only filler, question or research-action words remained",
+                                  generate.call_args.kwargs["prompt"])
+                else:
+                    self.assertNotIn("Umm", generate.call_args.kwargs["format"]["properties"]["required_object"]["enum"])
 
     @patch("llm.screener._paper_profile")
     @patch("llm.screener.ollama.generate")
@@ -237,11 +240,103 @@ class ScopeTests(unittest.TestCase):
         with self.assertRaises(ValueError): _review_scope("How do models forecast storms?", "")
         self.assertEqual(generate.call_count, 3)
 
+    @patch("llm.screener.ollama.generate")
+    def test_declared_causal_intervention_cannot_be_empty(self, generate):
+        invalid = self.valid_scope()
+        invalid["intervention_kind"] = "causal"
+        generate.return_value = self.model_response(invalid)
+        with self.assertRaises(ScopeExtractionError):
+            _review_scope("How do models forecast storms?", "")
+        self.assertEqual(generate.call_count, 3)
+        self.assertEqual(_review_scope.cache_info().currsize, 0)
+
+    @patch("llm.screener.ollama.generate")
+    def test_optional_requirements_cannot_be_punctuation(self, generate):
+        invalid = self.valid_scope()
+        invalid["required_outcome"] = ","
+        generate.return_value = self.model_response(invalid)
+        with self.assertRaises(ScopeExtractionError):
+            _review_scope("How do models forecast storms , safely?", "")
+        self.assertEqual(generate.call_count, 3)
+
     def test_concept_grounding_handles_plural_hyphen_and_short_modifiers(self):
         self.assertTrue(_has_concept("low-paid restaurant workers", "low paid workers"))
         self.assertTrue(_has_concept("statutory wage-floor reforms", "wage floor"))
         self.assertFalse(_has_concept("daily earnings shocks", "minimum wage"))
         self.assertFalse(_has_concept("temperature error", "extreme rainfall"))
+
+
+class StabilityTests(unittest.TestCase):
+    def setUp(self):
+        _SCREEN_CACHE.clear()
+        _review_scope.cache_clear()
+        _paper_profile.cache_clear()
+
+    def tearDown(self):
+        self.setUp()
+
+    def test_fillers_normalize_but_meaningful_like_is_preserved(self):
+        clean = "how do vision-language-action models improve robotic manipulation?"
+        for value in ("How do vision-language-action models improve robotic manipulation?",
+                      "Umm, how do vision-language-action models improve robotic manipulation?",
+                      "Umm, so like, you know, how do vision-language-action models improve robotic manipulation?"):
+            self.assertEqual(_clean_question(value), clean)
+        self.assertEqual(_clean_question("How do models like transformers work?"),
+                         "how do models like transformers work?")
+
+    @patch("llm.screener.ollama.generate")
+    def test_filler_variants_reuse_same_scope(self, generate):
+        generate.return_value = SimpleNamespace(response=json.dumps(dict(
+            required_object="storms", required_intervention="", required_outcome="",
+            object_aliases=["storms"], intervention_aliases=[], intervention_kind="none")))
+        first = _review_scope("How do models forecast storms?", "")
+        second = _review_scope("Umm, how do models forecast storms?", "")
+        self.assertEqual(first, second)
+        self.assertEqual(generate.call_count, 1)
+
+    @patch("llm.screener.ollama.generate")
+    def test_application_goal_is_not_mistaken_for_causal_treatment(self, generate):
+        generate.return_value = SimpleNamespace(response=json.dumps(dict(
+            required_object="models", required_intervention="object handling", required_outcome="",
+            object_aliases=["models"], intervention_aliases=["object handling"], intervention_kind="causal")))
+        parsed = json.loads(_review_scope("How do models improve object handling?", ""))
+        self.assertEqual(parsed["intervention_kind"], "setting")
+
+    @patch("llm.screener.screen", return_value={"decision":"include", "reason":"A matching study."})
+    def test_filler_variants_keep_ranking_scores_identical(self, screening):
+        papers = [dict(title="Flood prediction", abstract="We model floods. So many observations help.",
+                       url="https://arxiv.org/abs/2401.00001")]
+        one = rank_papers(papers, "How do models predict floods?")
+        two = rank_papers(papers, "Umm, so like, how do models predict floods?")
+        self.assertEqual(one["ranked_papers"][0]["ranking_score"], two["ranked_papers"][0]["ranking_score"])
+
+    def test_setting_match_keeps_all_qualifiers_and_is_local_to_sentence(self):
+        self.assertTrue(_setting_matches(["Generalist manipulation is evaluated across multiple robot embodiments."],
+                                         "robotic manipulation"))
+        self.assertFalse(_setting_matches(["Robots are studied.", "We measure manipulation."],
+                                          "robotic manipulation"))
+        self.assertFalse(_setting_matches(["We study human manipulation."], "robotic manipulation"))
+        self.assertFalse(_setting_matches(["Wages respond to daily demand."], "minimum wage"))
+
+    @patch("llm.screener.ollama.generate")
+    def test_invalid_shared_scope_stops_200_paper_batch_after_three_attempts(self, generate):
+        generate.return_value = SimpleNamespace(response=json.dumps(dict(
+            required_object="", required_intervention="", required_outcome="",
+            object_aliases=[], intervention_aliases=[], intervention_kind="none")))
+        papers = [dict(title=f"Synthetic fixture {i}", abstract="We study a system.",
+                       url=f"https://arxiv.org/abs/2401.{i:05d}") for i in range(1, 201)]
+        with self.assertRaises(ScopeExtractionError):
+            rank_papers(papers, "How do models forecast storms?")
+        self.assertEqual(generate.call_count, 3)
+        self.assertFalse(_SCREEN_CACHE)
+
+    @patch("llm.screener.ollama.generate")
+    def test_empty_or_filler_only_input_does_not_call_model(self, generate):
+        for question in ("", "   ", "Umm, so like, uh", ",,,", "... ?!"):
+            with self.assertRaises(ValueError): screen(TEXT, question, "")
+        with self.assertRaises(ValueError): screen(" ", "Question", "")
+        with self.assertRaises(ValueError): screen(TEXT, "Question", None)
+        generate.assert_not_called()
 
 
 if __name__ == "__main__":
