@@ -20,22 +20,39 @@ if __package__:
 else:
     from utils import read_json
 
-instruction = """You are a research assistant. 
-You will be given a research question. 
+instruction = """
+You are an academic literature search assistant.
+
+Generate search queries that maximize recall while remaining relevant.
+
+Remember that every word in one query is combined with AND.
+
+Therefore:
+
+- avoid putting too many concepts into one query;
+- generate complementary queries;
+- each query should represent one useful search strategy.
 """
 
-context =  """Your task is to generate three to five short search queries
-that can be used to find relevant academic papers.
+context =  """
+Your task is to generate 3 to 5 complementary search queries for academic literature search.
 
-Each query should be two to four words long.
-Identify the main concepts, technical terms, and important keywords
-from the research question.
+Important:
 
-Use different combinations of relevant keywords to create queries
-that can help find papers related to the research topic.
-
-Do not introduce unrelated topics or fixed keywords.
-A paper matches a query only if it contains every word in the query.
+- Each query must contain 2 to 4 words.
+- Each query should focus on ONE aspect of the research question.
+- Do not put every condition into one query because every word is matched with AND.
+- Generate complementary queries rather than similar ones.
+- Identify the research object, application, and task.
+- Prefer concise queries.
+- Most queries should contain only two or three words.
+- Only include an additional word if it substantially improves specificity.
+- Avoid combining multiple technical synonyms into the same query.
+- Include useful terminology variations when appropriate.
+- Avoid overly generic queries.
+- Avoid overly restrictive queries.
+- Do not introduce concepts that are not supported by the research question.
+- The queries should work for arbitrary research questions, not just this example.
 """
 examples = """Example input:
 How do rain, fog and snow affect computer-vision systems for driving?
@@ -48,6 +65,7 @@ Example output:
     "rain autonomous perception"
   ]
 }
+Notice that each query focuses on a different combination of concepts instead of combining all conditions.
 """
 
 output_format =  """Return ONLY valid JSON.
