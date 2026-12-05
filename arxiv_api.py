@@ -5,8 +5,25 @@ import urllib.error
 import xml.etree.ElementTree as ET
 import re
 import ssl
+import copy
+import hashlib
+import json
+import time
+import fcntl
+from pathlib import Path
+from email.utils import parsedate_to_datetime
 
 import certifi
+
+
+class ArxivAPIError(ConnectionError):
+    """arXiv failed; this says nothing about whether a paper exists."""
+
+
+_CACHE_DIR = Path(__file__).parent / ".cache" / "arxiv"
+_REQUEST_INTERVAL = 3.1
+_MAX_ATTEMPTS = 4
+_CACHE_TTL = 24 * 60 * 60
 
 
 ARXIV_API_URL = "https://export.arxiv.org/api/query"
@@ -44,7 +61,7 @@ def extract_arxiv_id(identifier):
 
     # arXiv URL format
     identifier = re.sub(
-        r"^https?://arxiv\.org/(abs|pdf)/",
+        r"^https?://(?:www\.)?arxiv\.org/(abs|pdf)/",
         "",
         identifier,
         flags=re.IGNORECASE
@@ -58,7 +75,7 @@ def extract_arxiv_id(identifier):
         flags=re.IGNORECASE
     )
 
-    identifier = identifier.strip().rstrip("/")
+    identifier = re.sub(r"\.pdf$", "", identifier.strip().rstrip("/"), flags=re.I)
 
     # Remove version suffix for consistent identification
     identifier = re.sub(r"v\d+$", "", identifier)
@@ -77,6 +94,8 @@ def extract_arxiv_id(identifier):
 def parse_arxiv_response(xml_data):
 
     root = ET.fromstring(xml_data)
+    if root.tag != "{http://www.w3.org/2005/Atom}feed":
+        raise ArxivAPIError("arXiv returned a non-Atom response.")
 
     papers = []
 
@@ -90,6 +109,9 @@ def parse_arxiv_response(xml_data):
 
         arxiv_id = extract_arxiv_id(paper_url)
 
+        if not arxiv_id:
+            raise ArxivAPIError("arXiv returned an error entry: " +
+                                entry.findtext("atom:summary", "", NAMESPACE))
         paper = {
             "arxiv_id": arxiv_id,
 
@@ -123,7 +145,7 @@ def parse_arxiv_response(xml_data):
                 )
             ],
 
-            "url": paper_url
+            "url": re.sub(r"^http:", "https:", paper_url)
         }
 
         papers.append(paper)
@@ -131,38 +153,113 @@ def parse_arxiv_response(xml_data):
     return papers
 
 
-def request_arxiv(params):
-
-    url = ARXIV_API_URL + "?" + urllib.parse.urlencode(params)
-
-    request = urllib.request.Request(
-        url,
-        headers={"User-Agent": "LitScout/1.0"}
-    )
-
-    # Keep system/custom trust settings and add a portable public CA bundle.
-    # Hostname and certificate-chain verification remain enabled.
-    context = ssl.create_default_context()
-    context.load_verify_locations(cafile=certifi.where())
-    context.set_alpn_protocols(["http/1.1"])
-
+def _retry_after(value):
+    """Support both Retry-After seconds and HTTP dates."""
+    if not value:
+        return 0.0
     try:
-        with urllib.request.urlopen(request, timeout=30, context=context) as response:
-            xml_data = response.read()
-    except urllib.error.URLError as error:
-        if isinstance(error.reason, ssl.SSLCertVerificationError):
-            raise ConnectionError(
-                "Could not verify arXiv's HTTPS certificate. Update certifi in the "
-                "active Python environment. If your network uses a private CA, "
-                "configure its trusted CA bundle with SSL_CERT_FILE. "
-                "Certificate verification has not been disabled."
-            ) from error
-        raise
-
-    return parse_arxiv_response(xml_data)
+        return max(0.0, float(value))
+    except ValueError:
+        try:
+            return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
 
 
-def search_arxiv(queries, max_results=50):
+def request_arxiv(params):
+    """Serialize requests across processes, cache successes, and bound retries.
+
+    The lock covers the complete request and persists the next allowed time.
+    A long Retry-After is recorded and reported instead of blocking indefinitely.
+    Empty feeds are not cached, so absence is always checked against the API.
+    """
+    url = ARXIV_API_URL + "?" + urllib.parse.urlencode(sorted(params.items()))
+    _CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cache = _CACHE_DIR / (hashlib.sha256(url.encode()).hexdigest() + ".json")
+    with (_CACHE_DIR / "request.lock").open("a+") as gate:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        try:
+            saved = json.loads(cache.read_text())
+            if saved["url"] == url and 0 <= time.time() - saved["time"] < _CACHE_TTL:
+                return copy.deepcopy(saved["papers"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        context = ssl.create_default_context()
+        context.load_verify_locations(cafile=certifi.where())
+        context.set_alpn_protocols(["http/1.1"])
+        request = urllib.request.Request(url, headers={"User-Agent": "LitScout/2.0 (academic literature review)"})
+        for attempt in range(_MAX_ATTEMPTS):
+            gate.seek(0)
+            try:
+                delay = max(0.0, float(gate.read() or "0") - time.time())
+            except ValueError:
+                delay = 0.0
+            if delay > 60:
+                raise ArxivAPIError(f"arXiv request cooldown active; retry in {delay:.0f} seconds.")
+            if delay:
+                time.sleep(delay)
+            next_allowed = time.time() + _REQUEST_INTERVAL
+            try:
+                # Persist before I/O, even if this process is interrupted.
+                gate.seek(0)
+                gate.truncate()
+                gate.write(str(next_allowed))
+                gate.flush()
+                with urllib.request.urlopen(request, timeout=30, context=context) as response:
+                    papers = parse_arxiv_response(response.read())
+                if papers:
+                    cache.write_text(json.dumps({"url": url, "time": time.time(), "papers": papers}))
+                return papers
+            except urllib.error.HTTPError as error:
+                if error.code not in (429, 500, 502, 503, 504):
+                    raise ArxivAPIError(f"arXiv HTTP {error.code}; citation existence is unknown.") from error
+                wait = max(_REQUEST_INTERVAL, 3 * 2 ** attempt,
+                           _retry_after(error.headers.get("Retry-After") if error.headers else None))
+                if error.code == 429 and attempt == _MAX_ATTEMPTS - 1:
+                    # Prevent a batch of questions from restarting a failed retry
+                    # loop against an already rate-limited service.
+                    wait = max(wait, 5 * 60)
+                gate.seek(0)
+                gate.truncate()
+                gate.write(str(max(next_allowed, time.time() + wait)))
+                gate.flush()
+                if attempt == _MAX_ATTEMPTS - 1:
+                    raise ArxivAPIError(f"arXiv HTTP {error.code} after {_MAX_ATTEMPTS} attempts; retry later.") from error
+            except urllib.error.URLError as error:
+                if isinstance(error.reason, ssl.SSLCertVerificationError):
+                    raise ConnectionError(
+                        "Could not verify arXiv's HTTPS certificate. Update certifi in the "
+                        "active Python environment. If your network uses a private CA, "
+                        "configure its trusted CA bundle with SSL_CERT_FILE. "
+                        "Certificate verification has not been disabled."
+                    ) from error
+                if attempt == _MAX_ATTEMPTS - 1:
+                    raise
+                gate.seek(0)
+                gate.truncate()
+                gate.write(str(time.time() + 3 * 2 ** attempt))
+                gate.flush()
+            except (TimeoutError, OSError) as error:
+                if attempt == _MAX_ATTEMPTS - 1:
+                    raise ArxivAPIError(f"arXiv response could not be read after {_MAX_ATTEMPTS} attempts: {error}") from error
+                gate.seek(0)
+                gate.truncate()
+                gate.write(str(time.time() + 3 * 2 ** attempt))
+                gate.flush()
+            except ET.ParseError as error:
+                raise ArxivAPIError(f"arXiv returned invalid XML: {error}") from error
+            finally:
+                # Leave a full interval after completion, including slow calls.
+                # Never shorten a Retry-After or the exhausted-429 cooldown.
+                gate.seek(0)
+                allowed = float(gate.read() or "0")
+                gate.seek(0)
+                gate.truncate()
+                gate.write(str(max(allowed, time.time() + _REQUEST_INTERVAL)))
+                gate.flush()
+
+
+def search_arxiv(queries, max_results=50, start=0):
     """
     Search arXiv using generated research queries.
     """
@@ -171,13 +268,13 @@ def search_arxiv(queries, max_results=50):
 
     for query in queries:
 
-        words = query.split()
+        words = re.findall(r"[^\W_]+(?:-[^\W_]+)*", query)
 
         if not words:
             continue
 
         condition = " AND ".join(
-            f"all:{word}" for word in words
+            f'all:"{word}"' for word in words
         )
 
         query_conditions.append(f"({condition})")
@@ -189,7 +286,7 @@ def search_arxiv(queries, max_results=50):
 
     params = {
         "search_query": search_query,
-        "start": 0,
+        "start": start,
         "max_results": max_results,
         "sortBy": "relevance",
         "sortOrder": "descending"
@@ -240,7 +337,7 @@ def verify_recommended_papers(recommended_papers):
             doi = item
 
         elif isinstance(item, dict):
-            doi = item.get("doi", "")
+            doi = item.get("doi") or item.get("DOI", "")
 
         else:
             doi = ""

@@ -1,0 +1,86 @@
+[
+  {
+    "file": "01_no_doi_robotics.json",
+    "category": "No DOI",
+    "topic": "Robotics",
+    "question": "Umm, how can vision-language-action models help robots generalize to new object manipulation tasks?",
+    "papers": []
+  },
+  {
+    "file": "02_no_doi_biology.json",
+    "category": "No DOI",
+    "topic": "Biology / Bioinformatics",
+    "question": "So like, how can protein language models learn useful information from amino acid sequences and support protein structure or function prediction?",
+    "papers": []
+  },
+  {
+    "file": "03_no_doi_materials.json",
+    "category": "No DOI",
+    "topic": "Materials Science",
+    "question": "You know, how can machine learning and AI accelerate the discovery of solid electrolytes for next-generation batteries?",
+    "papers": []
+  },
+  {
+    "file": "04_no_doi_economics.json",
+    "category": "No DOI",
+    "topic": "Economics",
+    "question": "Uh, what does an increase in the minimum wage do to employment and hours worked among low-wage workers?",
+    "papers": []
+  },
+  {
+    "file": "05_no_doi_climate.json",
+    "category": "No DOI",
+    "topic": "Climate Science",
+    "question": "How can machine learning improve the prediction of extreme rainfall events and their changes under a warming climate?",
+    "papers": []
+  },
+  {
+    "file": "06_valid_doi_robotics.json",
+    "category": "Valid relevant DOI",
+    "topic": "Robotics",
+    "question": "How can efficient vision-language-action models improve robot reasoning and manipulation in simulated and real-world settings?",
+    "papers": [
+      "10.48550/arXiv.2406.04339"
+    ]
+  },
+  {
+    "file": "07_valid_doi_biology.json",
+    "category": "Valid relevant DOI",
+    "topic": "Biology / Bioinformatics",
+    "question": "How can self-supervised protein language models learn representations that support protein property prediction?",
+    "papers": [
+      {
+        "doi": "10.48550/arXiv.2007.06225",
+        "title": "INTENTIONALLY INCORRECT USER-SUPPLIED TITLE",
+        "abstract": "INTENTIONALLY INCORRECT USER-SUPPLIED ABSTRACT"
+      }
+    ]
+  },
+  {
+    "file": "08_valid_doi_materials.json",
+    "category": "Valid relevant DOI",
+    "topic": "Materials Science",
+    "question": "How can large AI models and machine learning accelerate the discovery and design of solid electrolytes for advanced batteries?",
+    "papers": [
+      "10.48550/arXiv.2606.24480"
+    ]
+  },
+  {
+    "file": "09_unrelated_valid_doi.json",
+    "category": "Unrelated but valid DOI",
+    "topic": "Robotics question + NLP paper",
+    "question": "How can vision-language-action models improve general-purpose robot manipulation?",
+    "papers": [
+      "10.48550/arXiv.1706.03762"
+    ]
+  },
+  {
+    "file": "10_broken_doi.json",
+    "category": "Broken DOI",
+    "topic": "Robotics",
+    "question": "How can robots learn general-purpose object manipulation from visual and language instructions?",
+    "papers": [
+      "10.48550/arXiv.2101.99999"
+    ]
+  }
+]
