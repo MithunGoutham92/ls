@@ -81,17 +81,17 @@ ATOM = "{http://www.w3.org/2005/Atom}"
 # arXiv's rule: no more than one request every 3 seconds.
 WAIT_SECONDS = 3
 # How many times to try a request before giving up.
-TRIES = 3
+TRIES = 2
 # How long to wait before trying again when arXiv says it is busy and does not say
 # how long to wait.
-BUSY_WAIT_SECONDS = 20
+BUSY_WAIT_SECONDS = 15
 # The longest we will wait before trying again. If arXiv asks for a longer wait,
 # we stop at once instead of keeping the program waiting.
-MAX_BUSY_WAIT_SECONDS = 60
+MAX_BUSY_WAIT_SECONDS = 20
 # When the last request was sent, so we know how long to wait before the next one.
 last_request_time = 0.0
 # arXiv's rule: at most 2000 papers in one request.
-MAX_PER_REQUEST = 2000
+MAX_PER_REQUEST = 30
 # Answers arXiv has already given, so we never ask the same question twice.
 # arXiv only adds new papers once a day, so an answer stays correct while the program runs.
 # Each key is the web address we requested; each value is the list of papers in the reply.
@@ -192,82 +192,125 @@ def explain_problem(problem):
 
 
 def ask_arxiv(params):
-    """Sends one request to arXiv and returns the papers in its reply.
-
-    Every other function gets its papers through this one, so arXiv's rules are kept
-    in one place:
-        - An answer arXiv already gave is reused without asking again.
-        - It waits until 3 seconds have passed since the last request.
-        - A failed request is tried up to 3 times. If arXiv says it is busy, it first
-          waits as long as arXiv asks (20 seconds if arXiv does not say), and gives up
-          at once if arXiv asks for more than 60 seconds.
-
-    Input:
-        params (dict): what to ask for, such as {"id_list": "1706.03762"}.
-
-    Output:
-        A list with one item for each paper in the reply: the part of the reply between
-        <entry> and </entry>. An empty list if arXiv found nothing.
-
-    Stops with a ValueError if arXiv refused the question (for example, an ID written
-    the wrong way). The message gives arXiv's reason.
-    Stops with a ConnectionError if arXiv can't be reached after 3 tries.
-    """
-    # "global" lets this function change last_request_time, which is set outside it.
     global last_request_time
-    # Build the full web address. urlencode writes the dict as "name=value&name=value"
-    # and replaces characters a web address can't hold (a space becomes "+").
+
     url = API_URL + "?" + urllib.parse.urlencode(params)
+
     if url in saved_answers:
+        print("[arXiv] Using cached results.", flush=True)
         return saved_answers[url]
+
     problem = None
 
     for attempt in range(TRIES):
-        # Wait until 3 seconds have passed since the last request.
+
         wait = WAIT_SECONDS - (time.time() - last_request_time)
+
         if wait > 0:
             time.sleep(wait)
+
         last_request_time = time.time()
 
+        print(
+            f"[arXiv] Attempt {attempt + 1}/{TRIES}",
+            flush=True
+        )
+
+        print(f"[arXiv] Request: {url}", flush=True)
+
         try:
-            # Request the address. Give up on this try if there is no answer in 30 seconds.
-            with urllib.request.urlopen(url, timeout=30) as reply:
+            with urllib.request.urlopen(
+                url, timeout=REQUEST_TIMEOUT
+            ) as reply:
                 xml_text = reply.read().decode("utf-8")
-            # Read the XML and pick out every <entry>.
-            entries = ET.fromstring(xml_text).findall(ATOM + "entry")
-            # When arXiv refuses a question, it sends a single entry that holds the
-            # reason instead of a paper. Its <id> contains "/api/errors".
-            if entries and "/api/errors" in entries[0].findtext(ATOM + "id", ""):
-                raise ValueError("arXiv refused the request: "
-                                 + entries[0].findtext(ATOM + "summary", "no reason given"))
+
+            entries = ET.fromstring(xml_text).findall(
+                ATOM + "entry"
+            )
+
+            if entries and "/api/errors" in entries[0].findtext(
+                ATOM + "id", ""
+            ):
+                raise ValueError(
+                    "arXiv refused the request: "
+                    + entries[0].findtext(
+                        ATOM + "summary", "no reason given"
+                    )
+                )
+
             saved_answers[url] = entries
+
+            print(
+                f"[arXiv] Received {len(entries)} entries.",
+                flush=True
+            )
+
             return entries
+
         except urllib.error.HTTPError as error:
-            # arXiv answered with an error number. 400 means arXiv refused the question
-            # itself (for example, an ID written the wrong way), so trying again won't help.
+
+            problem = error
+
+            print(
+                f"[arXiv] HTTP error: {error.code}",
+                flush=True
+            )
+
             if error.code == 400:
-                raise ValueError("arXiv refused the request (error 400).") from None
-            problem = error  # any other number: arXiv had a problem, so try again
-            # 429 means "too many requests" and 503 means "busy". arXiv wants us to
-            # slow down, so wait longer before the next try. After the last try there
-            # is no next try, so we don't wait at all.
-            if error.code in (429, 503) and attempt < TRIES - 1:
-                # arXiv may say how many seconds to wait, in a part of the reply called
-                # "Retry-After". If it doesn't, we wait BUSY_WAIT_SECONDS.
-                retry_after = error.headers.get("Retry-After", "")
+                raise ValueError(
+                    "arXiv refused the request."
+                ) from None
+
+            if error.code in (429, 503):
+
+                if attempt == TRIES - 1:
+                    break
+
+                retry_after = error.headers.get(
+                    "Retry-After", ""
+                )
+
                 if retry_after.isdigit():
                     busy_wait = int(retry_after)
+                elif retry_after:
+                    # Do not retry early if the server supplies
+                    # a Retry-After format we cannot interpret.
+                    break
                 else:
                     busy_wait = BUSY_WAIT_SECONDS
-                # Trying again sooner than arXiv asked would only be refused again,
-                # so if the wait is too long, stop now.
-                if busy_wait > MAX_BUSY_WAIT_SECONDS:
-                    break
-                time.sleep(busy_wait)
-        except (urllib.error.URLError, TimeoutError, ET.ParseError) as error:
-            problem = error  # no connection, no answer in time, or a reply we can't read
 
-    raise ConnectionError("arXiv could not be reached. " + explain_problem(problem))
+                if busy_wait > MAX_BUSY_WAIT_SECONDS:
+                    print(
+                        "[arXiv] Server requested a long wait. "
+                        "Stopping this request.",
+                        flush=True
+                    )
+                    break
+
+                print(
+                    f"[arXiv] Server busy. Waiting {busy_wait}s.",
+                    flush=True
+                )
+
+                time.sleep(busy_wait)
+
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            ET.ParseError
+        ) as error:
+
+            problem = error
+
+            print(
+                f"[arXiv] Request failed: {error}",
+                flush=True
+            )
+
+    raise ConnectionError(
+        "arXiv could not be reached. "
+        + explain_problem(problem)
+    )
 
 
 def number_sentences(abstract):
@@ -506,109 +549,86 @@ def search_by_title(title, max_results=5):
     return papers[:max_results]
 
 
-def find_papers(queries, exclude_ids, max_per_query=5, max_total=5):
-    """Runs every search query and joins the results into one list with no repeats.
-
-    The next step runs the AI model on every paper in the list, which is slow, so the
-    list is kept short. It takes the first result of every query, then the second of
-    every query, and so on, until the list is full, so each query's best matches get
-    in. If one query fails, it carries on with the others.
-
-    Input:
-        queries (list of str): search queries, such as the output of build_queries.
-            Each query is a few keywords.
-        exclude_ids (set of str): arXiv IDs we already have. These papers are left out.
-            A set is like a list in which each value appears only once. Pass set() if
-            there are none.
-        max_per_query (int): the most results to take from each query.
-        max_total (int): the most papers to return altogether.
-
-    Output:
-        A list of paper dicts with "source" set to "search". No paper appears twice.
-
-    Stops with a ConnectionError only if every query failed. The message gives the
-    reason the last one failed.
-    """
-    results = []  # one list of papers for each query that worked
+def find_papers(
+    queries,
+    exclude_ids,
+    max_per_query=5,
+    max_total=5
+):
+    results = []
     problem = None
+    consecutive_failures = 0
 
-    for query in queries:
+    for index, query in enumerate(queries, start=1):
+
+        print(
+            f"[arXiv] Query {index}/{len(queries)}: {query}",
+            flush=True
+        )
+
         try:
-            results.append(search_arxiv(query, max_per_query))
-        except (ConnectionError, ValueError) as error:
-            problem = error  # skip this query and go on with the others
+            found = search_arxiv(query, max_per_query)
+
+            results.append(found)
+            consecutive_failures = 0
+
+            print(
+                f"[arXiv] Found {len(found)} papers.",
+                flush=True
+            )
+
+        except ConnectionError as error:
+
+            problem = error
+            consecutive_failures += 1
+
+            print(
+                f"[arXiv] Connection failed: {error}",
+                flush=True
+            )
+
+            if consecutive_failures >= 2:
+                print(
+                    "[arXiv] Two consecutive connection failures. "
+                    "Stopping search.",
+                    flush=True
+                )
+                break
+
+        except ValueError as error:
+
+            problem = error
+
+            print(
+                f"[arXiv] Invalid query: {error}",
+                flush=True
+            )
+
+            continue
 
     if queries and not results:
         raise ConnectionError(str(problem))
 
-    # Take the first result of every query, then the second of every query, and so on.
-    # This way each query's best matches get in before the list is full.
     papers = []
-    seen = set(exclude_ids)  # the IDs to leave out; each paper we keep is added to it
+    seen = set(exclude_ids)
+
     for position in range(max_per_query):
+
         for result in results:
+
             if len(papers) >= max_total:
-                return papers  # the list is full
+                return papers
+
             if position >= len(result):
-                continue  # this query has no more results; go on to the next query
+                continue
+
             paper = result[position]
+
             if paper["arxiv_id"] in seen:
                 continue
+
             seen.add(paper["arxiv_id"])
             paper["source"] = "search"
             papers.append(paper)
 
     return papers
-
-
-if __name__ == "__main__":
-    try:
-        print("1: look up a DOI or arXiv ID   2: search by title   3: search by keywords")
-        choice = input("Choose 1, 2 or 3: ").strip()
-        if choice == "1":
-            reference = input("DOI or arXiv ID: ")
-            arxiv_id = parse_arxiv_id(reference)
-            if arxiv_id is None:
-                print("This is not an arXiv DOI.")
-            else:
-                print("Asking arXiv... (this can take up to a minute if arXiv is busy)")
-                print(fetch_paper(arxiv_id) or "No paper exists with the ID " + arxiv_id + ".")
-        elif choice == "2":
-            title = input("Title: ")
-            print("Asking arXiv... (this can take up to a minute if arXiv is busy)")
-            papers = search_by_title(title)
-            if not papers:
-                print("No papers found with that title.")
-            for paper in papers:
-                match = round(title_match(title, paper["title"]), 2)
-                print(paper["arxiv_id"], match, paper["title"])
-        elif choice == "3":
-            print("Separate keywords with spaces. Put OR (in capitals) between two sets "
-                  "of keywords to find papers that match either one.")
-            query_for_keywords = input("Keywords: ")
-            query_for_number = input("How many papers to find (default 5): ").strip()
-            # Use the number typed, or 5 if nothing (or not a whole number) was typed.
-            if query_for_number.isdigit() and int(query_for_number) > 0:
-                how_many = int(query_for_number)
-            else:
-                how_many = 5
-            # arXiv gives at most 2000 papers in one request.
-            if how_many > MAX_PER_REQUEST:
-                print("arXiv gives at most " + str(MAX_PER_REQUEST) + " papers at a time, "
-                      "so we will find " + str(MAX_PER_REQUEST) + ".")
-                how_many = MAX_PER_REQUEST
-            print("Asking arXiv... (this can take up to a minute if arXiv is busy)")
-            # Ask for exactly that many: from this one query, and in total.
-            papers = find_papers([query_for_keywords], set(),
-                                 max_per_query=how_many, max_total=how_many)
-            if not papers:
-                print("No papers found with those keywords.")
-            elif len(papers) < how_many:
-                print("arXiv has only " + str(len(papers)) + " papers with those keywords:")
-            for paper in papers:
-                print(paper["arxiv_id"], paper["title"])
-        else:
-            print("Please type 1, 2 or 3. Run the file again to try once more.")
-    except (ConnectionError, ValueError) as error:
-        # Show the cause in plain words instead of Python's long error report.
-        print(error)

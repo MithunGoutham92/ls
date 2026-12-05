@@ -213,81 +213,184 @@ def run(question, user_entries=None):
         warnings.append(f"Keyword generation failed; fallback query used ({error}).")
     progress("Search queries ready: " + "; ".join(queries), started)
 
-    # 3) Verify optional user-recommended citations and screen real papers for fit.
+    # 3) Verify optional user-recommended citations.
     seen_ids = set()
     searched_ids = set()
-    progress(f"Step 3/8: verifying {len(user_entries)} recommended citation(s)...", started)
-    for index, entry in enumerate(user_entries, start=1):
-        progress(f"Recommended citation {index}/{len(user_entries)}", started)
-        try:
-            check, paper = _verify_and_screen(entry, clarified, criteria, started)
-        except Exception as error:
-            check = {"doi": _entry_label(entry), "status": "unchecked",
-                     "message": f"The citation could not be checked ({error}).",
-                     "mismatches": [], "paper": None, "rank": None}
-            paper = None
-        citation_checks.append(check)
-        verified = check.get("paper")
-        if isinstance(verified, dict) and _paper_id(verified):
-            seen_ids.add(_paper_id(verified))
-        if paper is not None:
-            fitting_papers.append(paper)
-        progress(f"Citation status: {check.get('status', 'unknown')}", started)
-    # 4) Search arXiv for more candidates, screen them, and broaden at most twice.
 
-    progress("Step 4/8: searching arXiv and screening results...", started)
+    if not user_entries:
+        progress(
+            "Step 3/8: No recommended papers. Skipping verification.",
+            started
+        )
+    else:
+        progress(
+            f"Step 3/8: verifying {len(user_entries)} recommended citation(s)...",
+            started
+        )
+
+        for index, entry in enumerate(user_entries, start=1):
+            progress(
+                f"Recommended citation {index}/{len(user_entries)}",
+                started
+            )
+
+            try:
+                check, paper = _verify_and_screen(
+                    entry, clarified, criteria, started
+                )
+
+            except Exception as error:
+                check = {
+                    "doi": _entry_label(entry),
+                    "status": "unchecked",
+                    "message": f"Citation check failed ({error}).",
+                    "mismatches": [],
+                    "paper": None,
+                    "rank": None
+                }
+                paper = None
+
+            citation_checks.append(check)
+
+            verified = check.get("paper")
+
+            if isinstance(verified, dict) and _paper_id(verified):
+                seen_ids.add(_paper_id(verified))
+
+            if paper is not None:
+                fitting_papers.append(paper)
+
+            progress(
+                f"Citation status: {check.get('status', 'unknown')}",
+                started
+            )
+
+    # 4) Search arXiv for additional papers.
+    progress("Step 4/8: searching arXiv...", started)
+
     current_queries = queries
+
+    if not current_queries:
+        current_queries = [fallback_query(clarified)]
+
     for round_index in range(MAX_SEARCH_ROUNDS):
+
         if len(fitting_papers) >= TOP_N:
-            progress(f"Already have {len(fitting_papers)} fitting paper(s); stop searching.", started)
             break
 
-        remaining_capacity = MAX_CANDIDATES_TOTAL - len(searched_ids)
+        remaining_capacity = (
+            MAX_CANDIDATES_TOTAL - len(searched_ids)
+        )
+
         if remaining_capacity <= 0:
-            progress(f"Reached the total candidate limit of {MAX_CANDIDATES_TOTAL}; stop searching.", started)
             break
 
-        round_limit = FIRST_ROUND_TOTAL if round_index == 0 else min(EXTRA_ROUND_TOTAL, remaining_capacity)
+        if round_index == 0:
+            round_limit = FIRST_ROUND_TOTAL
+        else:
+            round_limit = EXTRA_ROUND_TOTAL
+
         round_limit = min(round_limit, remaining_capacity)
-        progress(f"arXiv search round {round_index + 1}/{MAX_SEARCH_ROUNDS} (up to {round_limit} candidates; may be rate-limited)...", started)
+
+        progress(
+            f"Search round {round_index + 1}/{MAX_SEARCH_ROUNDS}",
+            started
+        )
+
+        progress(f"Search queries: {current_queries}", started)
+        progress("Starting arXiv API call...", started)
+
         try:
             found = find_papers(
                 current_queries,
                 exclude_ids=seen_ids | searched_ids,
                 max_per_query=MAX_PER_QUERY,
-                max_total=round_limit,
+                max_total=round_limit
             )
+
+            progress("arXiv API call completed.", started)
+
         except Exception as error:
-            warnings.append(f"arXiv search round {round_index + 1} failed ({error}).")
+            warnings.append(
+                f"arXiv search failed ({error})."
+            )
+            progress(f"Search failed: {error}", started)
             found = []
-        progress(f"Found {len(found)} candidate paper(s).", started)
 
-        for index, paper in enumerate(found, start=1):
-            identifier = _paper_id(paper)
-            if not identifier or identifier in seen_ids or identifier in searched_ids:
-                continue
-            searched_ids.add(identifier)
-            progress(f"Screening {index}/{len(found)}: {paper.get('title', identifier)} (waiting for Ollama)...", started)
-            try:
-                selected = _screen_paper(paper, clarified, criteria, "search")
-            except Exception as error:
-                warnings.append(f"Screening failed for {identifier}; skipped ({error}).")
-                continue
-            if selected:
-                fitting_papers.append(selected)
-                progress(f"Included {identifier}; total fitting: {len(fitting_papers)}.", started)
-            else:
-                progress(f"Excluded {identifier}.", started)
+        if not found:
+            progress("No papers found in this round.", started)
 
-            if len(fitting_papers) >= TOP_N:
-                progress(f"Reached {TOP_N} fitting papers; stop screening this batch.", started)
-                break
+        else:
+            progress(
+                f"Found {len(found)} candidate papers.",
+                started
+            )
+
+            for index, paper in enumerate(found, start=1):
+
+                identifier = _paper_id(paper)
+
+                if not identifier:
+                    continue
+
+                if identifier in seen_ids or identifier in searched_ids:
+                    continue
+
+                searched_ids.add(identifier)
+
+                progress(
+                    f"Screening {index}/{len(found)}: "
+                    f"{paper.get('title', identifier)}",
+                    started
+                )
+
+                try:
+                    selected = _screen_paper(
+                        paper,
+                        clarified,
+                        criteria,
+                        "search"
+                    )
+
+                except Exception as error:
+                    warnings.append(
+                        f"Screening failed for {identifier}: {error}"
+                    )
+                    continue
+
+                if selected is not None:
+                    fitting_papers.append(selected)
+
+                    progress(
+                        f"Included {identifier}. "
+                        f"Total: {len(fitting_papers)}",
+                        started
+                    )
+
+                else:
+                    progress(f"Excluded {identifier}.", started)
+
+                if len(fitting_papers) >= TOP_N:
+                    break
 
         if len(fitting_papers) >= TOP_N:
             break
-        if round_index < MAX_SEARCH_ROUNDS - 1 and len(searched_ids) < MAX_CANDIDATES_TOTAL:
-            current_queries = broaden_queries(queries, round_index + 1)
-            progress("Fewer than five fit; broadening queries for the next round.", started)
+
+        if round_index + 1 < MAX_SEARCH_ROUNDS:
+            current_queries = broaden_queries(
+                queries,
+                round_index + 1
+            )
+
+            if not current_queries:
+                current_queries = [fallback_query(clarified)]
+
+            progress("Broadening search queries.", started)
+
+    progress(
+        f"Search completed. Found {len(fitting_papers)} relevant papers.",
+        started
+    )
 
     # 5) Rank screened papers; run slower enrichment only for the top five.
     if len(fitting_papers) < TOP_N:
@@ -409,10 +512,21 @@ def _read_user_papers():
             continue
         entries.append(entry)
 
+def _run_and_print(question, entries=None):
 
-def _run_and_print(question, entries):
-    progress(f"Received {len(entries)} recommended citation(s); starting pipeline.")
-    print("\n" + format_report(run(question, entries)), flush=True)
+    if entries is None:
+        entries = []
+
+    progress(f"Research question: {question}")
+
+    if not entries:
+        progress("No recommended papers. Searching automatically.")
+    else:
+        progress(f"Received {len(entries)} recommended papers.")
+
+    report = run(question, entries)
+
+    print("\n" + format_report(report), flush=True)
 
 
 def _read_requests(filename):
@@ -441,10 +555,27 @@ def main():
     if args.request_file:
         try:
             requests = _read_requests(args.request_file)
+
         except (OSError, ValueError) as error:
             parser.error(f"{args.request_file}: {error}")
-        for request in requests:
-            _run_and_print(request["question"], request.get("papers", []))
+
+        for index, request in enumerate(requests, start=1):
+
+            print(f"\n{'=' * 50}", flush=True)
+            print(f"CASE {index}/{len(requests)}", flush=True)
+            print(f"{'=' * 50}", flush=True)
+
+            question = request["question"]
+            entries = request.get("papers", [])
+
+            try:
+                _run_and_print(question, entries)
+
+            except Exception as error:
+                print(f"Case {index} failed: {error}", flush=True)
+                continue
+
+        print("\nAll test cases completed.", flush=True)
         return
 
     print("LitScout: research paper finder")
