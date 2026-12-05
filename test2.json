@@ -1,0 +1,57 @@
+[
+  {
+    "question": "umm so like, how do self-driving cars, you know, see the road when it snows?",
+    "papers": []
+  },
+  {
+    "question": "okay so, uh, can AI actually, like, help doctors find cancer in, um, medical scans?",
+    "papers": []
+  },
+  {
+    "question": "hmm, so how do quantum computers, like, deal with errors? i heard they're, uh, super fragile or whatever",
+    "papers": []
+  },
+  {
+    "question": "so like, um, how do apps like netflix or spotify, you know, decide what to recommend to me?",
+    "papers": []
+  },
+  {
+    "question": "uh, is machine learning, like, actually any good at predicting, um, where wildfires will spread?",
+    "papers": []
+  },
+  {
+    "question": "um, how do chatbots, like, look up real information so they don't, you know, just make stuff up?",
+    "papers": [
+      "10.48550/arXiv.2005.11401",
+      {"doi": "10.48550/arXiv.2002.08909", "title": "REALM: Retrieval-Augmented Language Model Pre-Training"}
+    ]
+  },
+  {
+    "question": "so, uh, how can a bunch of phones, like, train an AI model together without, um, sharing people's private data?",
+    "papers": [
+      "10.48550/arXiv.1602.05629",
+      {"doi": "10.48550/arXiv.1912.04977", "title": "Advances and Open Problems in Federated Learning"}
+    ]
+  },
+  {
+    "question": "okay um, how do AI tools, like, turn a text description into an, you know, actual image?",
+    "papers": [
+      {"doi": "10.48550/arXiv.2112.10752", "title": "High-Resolution Image Synthesis with Latent Diffusion Models"},
+      "10.48550/arXiv.2006.11239"
+    ]
+  },
+  {
+    "question": "uh so, how do robots, like, learn to walk on their own using, um, reinforcement learning?",
+    "papers": [
+      "10.48550/arXiv.1810.04805",
+      {"doi": "10.48550/arXiv.2101.99999", "title": "A paper my advisor told me about"}
+    ]
+  },
+  {
+    "question": "hmm, so like, how is deep learning used to, uh, predict the 3D structure of, you know, proteins?",
+    "papers": [
+      {"doi": "10.48550/arXiv.1512.03385", "title": "Deep Residual Learning for Image Recognition"},
+      "10.48550/arXiv.2101.99999"
+    ]
+  }
+]
