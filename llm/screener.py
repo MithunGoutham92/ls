@@ -109,7 +109,7 @@ def screen(paper_text, research_question, criteria):
         )
 
         try:
-            answer = json.loads(output.response)
+            answer = json.loads(output["response"])
         except json.JSONDecodeError:
             continue
 

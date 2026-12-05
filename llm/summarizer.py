@@ -143,7 +143,7 @@ def summarize(paper_text):
         output = ollama.generate(model="llama3.2", prompt=prompt, format="json",
                                     options={"num_predict": 500})
         try:
-            result = read_json(output.response).get("points")
+            result = read_json(output["response"]).get("points")
             check_points(result, paper_text)
         except ValueError as error:
             last_error = error

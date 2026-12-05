@@ -95,6 +95,7 @@ MAX_PER_REQUEST = 30
 # Answers arXiv has already given, so we never ask the same question twice.
 # arXiv only adds new papers once a day, so an answer stays correct while the program runs.
 # Each key is the web address we requested; each value is the list of papers in the reply.
+REQUEST_TIMEOUT = 15
 saved_answers = {}
 
 # The three lines below are patterns. A pattern describes what a piece of text must

@@ -107,7 +107,7 @@ def explain(paper_text, audience):
     while tries > 0:
         tries -= 1
         output = ollama.generate(model="llama3.2", prompt=prompt, format="json", options={"num_predict": 500})
-        answer = read_json(output.response)
+        answer = read_json(output["response"])
         explanation = answer.get("explanation")
         quote = answer.get("quote")
 
