@@ -1,5 +1,7 @@
 from collections import Counter
+import argparse
 import inspect
+import json
 
 from llm.arxiv_api import find_papers
 from llm.clarifier import clarify_question
@@ -408,7 +410,43 @@ def _read_user_papers():
         entries.append(entry)
 
 
+def _run_and_print(question, entries):
+    progress(f"Received {len(entries)} recommended citation(s); starting pipeline.")
+    print("\n" + format_report(run(question, entries)), flush=True)
+
+
+def _read_requests(filename):
+    with open(filename, encoding="utf-8-sig") as stream:
+        requests = json.load(stream)
+    if isinstance(requests, dict):
+        requests = [requests]
+    if not isinstance(requests, list) or not requests:
+        raise ValueError("Expected a request object or a non-empty list of requests.")
+    for index, request in enumerate(requests, start=1):
+        if not isinstance(request, dict) or not _safe_text(request.get("question")).strip():
+            raise ValueError(f"Request {index} needs a non-empty question string.")
+        papers = request.get("papers", [])
+        if not isinstance(papers, list):
+            raise ValueError(f"Request {index}: papers must be a list.")
+        for paper in papers:
+            if not isinstance(paper, (str, dict)):
+                raise ValueError(f"Request {index}: expected a DOI string or citation object.")
+    return requests
+
+
 def main():
+    parser = argparse.ArgumentParser(description="LitScout research paper finder")
+    parser.add_argument("request_file", nargs="?", help="JSON file containing research requests")
+    args = parser.parse_args()
+    if args.request_file:
+        try:
+            requests = _read_requests(args.request_file)
+        except (OSError, ValueError) as error:
+            parser.error(f"{args.request_file}: {error}")
+        for request in requests:
+            _run_and_print(request["question"], request.get("papers", []))
+        return
+
     print("LitScout: research paper finder")
     print("Type a research question, or 'quit' to exit.")
     while True:
@@ -425,9 +463,7 @@ def main():
             continue
         try:
             entries = _read_user_papers()
-            progress(f"Received {len(entries)} recommended citation(s); starting pipeline.")
-            report = run(question, entries)
-            print("\n" + format_report(report), flush=True)
+            _run_and_print(question, entries)
         except (EOFError, KeyboardInterrupt):
             print("\nInput or run cancelled.")
         except Exception as error:
