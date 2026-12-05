@@ -6,27 +6,27 @@ File names for code not yet written are suggestions. The full specification, wit
 
 ## Progress
 
-Checked against the code on 4 December 2026 (commit `5c4a229`, "Integrate LitScout pipeline"), and run end to end on the README's example. See "Code review" and "Execution time" near the end.
+Checked against the code on 4 December 2026 (commit `e35f6a6`), and run end to end with `python3 main.py <file>` on two questions: the README's example and a question about antibiotics. See "Code review" and "Execution time" near the end.
 
 | Part | State |
 |---|---|
 | arXiv lookup and search (`llm/arxiv_api.py`) | Done and tested against arXiv |
-| Screening for any topic (`llm/screener.py`) | Done |
+| Screening for any topic (`llm/screener.py`) | Done. Commit `aa5e889` asks for evidence of the question's task before including a paper |
 | Ranking (`llm/rank.py`) | Done in commit `5c4a229`: the four fixes are made |
-| Summary and plain-English explanation | Done earlier; use as is |
+| Summary and plain-English explanation | Done. `explain` now asks the LLM for a sentence label (changed on 4 December, not committed yet; see "Why `explain` fails") |
 | Search queries for any topic (`llm/search.py`) | Done in commit `5c4a229`: works for any topic, with `fallback_query` if the LLM fails |
 | Details (`llm/details.py`) | Done |
 | Clean up the question (`llm/clarifier.py`) | Done in commit `5c4a229`. Has no test block yet |
 | Check recommended papers (`llm/verifier.py`) | Done. `main.py` screens each real paper and sets `real_fits` or `real_not_fit` |
-| Run everything and print the report (`main.py`) | Written in commit `5c4a229` and works. **Does not read the JSON request file yet**: it asks for the question and DOIs by typing |
-| Second copy of the pipeline (`main_adjust.py`) | Added in commit `5c4a229`. Differs from `main.py` in its search settings. Keep one of the two |
-| Package list (`requirements.txt`) | **To fix first.** Installing from it breaks the program (see "Code review", row 1) |
+| Run everything and print the report (`main.py`) | Works. Since commit `6df33ab`, `python3 main.py request.json` reads the README's JSON format; with no file it asks by typing. **The top 5 still includes papers whose "Why read it" says they do not answer the question** (see "Code review", row 1) |
+| Second copy of the pipeline (`main_adjust.py`) | Added in commit `5c4a229`. Different search settings, and it cannot read a JSON file. Keep one of the two |
+| Package list (`requirements.txt`) | Fixed in commit `e35f6a6`: one line, `ollama>=0.6`. **That commit is not pushed yet**, so GitHub still has the old file |
 
 ## Flow
 
 What `run(question, user_entries)` in `main.py` does today:
 
-1. *(Missing)* `load_request` reads the input file. Today `main()` asks for the question and the DOIs instead.
+1. `main()` reads the JSON file named on the command line with `_read_requests`, and calls `run` once for each request in it. (This plan called the reading function `load_request`; the code calls it `_read_requests`.)
 2. `clarify_question` cleans the question and writes the screening criteria. `build_queries` makes 3 to 5 search queries from the cleaned question; if it fails, `fallback_query` makes one query from the question's words without the LLM.
 3. `check_citation` checks each recommended paper with arXiv. Each real paper is screened, and becomes `real_fits` or `real_not_fit`.
 4. `find_papers` searches arXiv and `screen` checks each paper found, **stopping as soon as 5 papers fit** (recommended papers that fit count too). Round 1 takes up to 3 papers per query and 12 in all. If fewer than 5 fit, up to 2 more rounds with wider queries (`broaden_queries`) add up to 3 papers each, and at most 18 papers from the search are screened in all.
@@ -39,8 +39,9 @@ What `run(question, user_entries)` in `main.py` does today:
 
 | File | State | Functions |
 |---|---|---|
-| `main.py` | Written; needs `load_request` | `run`, `format_report`, `main`, `broaden_queries`, and helpers whose names start with `_` |
-| `main_adjust.py` | Second copy of `main.py`; keep one | Same functions as `main.py` |
+| `main.py` | Done; see "Code review" | `run`, `format_report`, `main`, `broaden_queries`, `_read_requests`, and other helpers whose names start with `_` |
+| `main_adjust.py` | Older copy of `main.py`; keep one | Same as `main.py`, without `_read_requests` |
+| `test.json` | Added in commit `fb82011` | Three requests on the README question: a broken DOI with a title, a title with an empty DOI, and an empty DOI and title |
 | `llm/clarifier.py` | Done | `clarify_question` |
 | `llm/arxiv_api.py` | Done | `parse_arxiv_id`, `fetch_paper`, `search_arxiv`, `search_by_title`, `find_papers`, `title_match` |
 | `llm/verifier.py` | Done | `check_citation` |
@@ -65,16 +66,14 @@ All are plain dicts.
 
 ## Functions
 
-### `main.py` (written; one function to add)
+### `main.py` (done)
 
 | Function | Input | Output |
 |---|---|---|
 | `run(question, user_entries=None)` | The question as spoken; a list of recommended papers (DOI strings or dicts) | Report. One failing step adds a line to `warnings` instead of stopping the run. |
 | `format_report(report)` | Report | The text to print: question, one block per recommended paper, top 5 papers with "Why read it", key details, summary, quote and plain-English explanation |
-| `main()` | Nothing; asks for a question, then one DOI per line until `finish` | Prints the report, then asks for the next question |
-| `load_request(path)` *(to write)* | Path to the JSON input file | List of `{"question": str, "papers": [...]}`. `papers` may be missing, and each item may be a DOI string or a dict with `doi`, `title`, `abstract`. |
-
-`main()` should take the file path from the command line: `python3 main.py request.json` runs `run(request["question"], request.get("papers", []))` for each request in the file and prints each report. With no path, it can keep asking by typing as it does now.
+| `_read_requests(filename)` | Path to the JSON input file | List of `{"question": str, "papers": [...]}`. A single request object is put in a list. `papers` may be missing; each item must be a DOI string or a dict. Raises `ValueError` for a file that is not JSON, an empty list, a missing question, or `papers` that is not a list. |
+| `main()` | Optional: the path of a JSON file, from the command line | With a file: one report per request. With no file: asks for a question, then one DOI per line until `finish`. A bad file stops with a one-line error message. |
 
 ### `llm/clarifier.py` (done)
 
@@ -143,7 +142,7 @@ The function does not take the question, so it does not screen. `_verify_and_scr
 | `screen(paper_text, research_question, criteria)` | Numbered abstract; question; criteria | `{"decision": "include" or "exclude", "reason": str}` | Done |
 | `extract(paper_text)` | Numbered abstract | `{"task": {"value": str, "quote": str}, "data": {...}, "method": {...}, "results": {...}}` | Done in commit `0ec47e6`: the LLM gives a sentence label such as `S3`, the code looks the sentence up, and every failure becomes `ValueError`. |
 | `summarize(paper_text)` | Numbered abstract | `"- point [S1]\n- point [S2]\n- point [S3]"` | Done |
-| `explain(paper_text, audience)` | Numbered abstract; `"a new student in a research lab"` | `{"explanation": str, "quote": str}` | Done; see "Code review", row 8 |
+| `explain(paper_text, audience)` | Numbered abstract (an abstract without labels is numbered for it); `"a new student in a research lab"` | `{"explanation": str, "quote": str}`. The LLM gives the label of a sentence; the code copies that sentence as `quote`. | Done |
 
 ## How to test each part
 
@@ -151,7 +150,7 @@ Before any test:
 
 - Run every command from the project folder (the one that holds `main.py`).
 - Ollama must be running with the model installed: `ollama pull llama3.2` (once).
-- The Python package `ollama` must be version 0.4 or newer: check with `python3 -m pip show ollama`. Do not run `pip install -r requirements.txt` until it is fixed (see "Code review", row 1). To repair a computer where it was run: `python3 -m pip install "ollama>=0.4"`.
+- The Python package `ollama` must be version 0.4 or newer: check with `python3 -m pip show ollama`. Once commit `e35f6a6` is pushed and pulled, `python3 -m pip install -r requirements.txt` installs the right version. With the old `requirements.txt` (`ollama==0.3.3`), every screening call fails and no paper is ranked; to repair that, run `python3 -m pip install "ollama>=0.6"`.
 - Tests that use arXiv API need the internet. On a Mac, do the one-time setup below first.
 - The LLM does not give the same words every time. Check the shape of the answer and whether it makes sense, not the exact wording. Run a test twice before deciding it works.
 
@@ -203,17 +202,16 @@ If step 3 fails:
 
 `python3 score.py details`, `summarizer`, `search` and `explainer` work the same way as `python3 score.py screener`. Their test papers are all about driving in bad weather, so they show that a change did not break the original topic. They do not show that a tool works for other topics.
 
-### Parts still to write
+### Reading the request file
 
 | Part | Try this | It works when |
 |---|---|---|
-| `load_request` | The README example file; a file with no `papers` key; a file with no `question`; a file that is not JSON | The first two return a request with `papers` as a list. The last two stop with a clear `ValueError`. |
+| `_read_requests` through `main()` | `python3 main.py` with: the README example file; a file with no `papers` key; a file with no `question`; a file that is not JSON; a file name that does not exist | The first two run. The last three stop at once with one line naming the file and the problem, and no LLM call. |
+| `test.json` | `python3 main.py test.json` | Three reports. `10.48550/arXiv.1706.03762` is `REAL_NOT_FIT` each time; the other paper is `BROKEN` each time, and "A paper my advisor told me about" does not appear in any report. (It does appear in a progress line; see "Code review", row 10.) |
 
 ### The whole program
 
-Until `load_request` is written: run `python3 main.py`, type the question, then each DOI on its own line, then `finish`. A recommended paper given as a dict (with `title` or `abstract`) cannot be typed this way.
-
-Once it is written: make one input file of each kind the README says will be graded, in the README's format, and run `python3 main.py <file>` on each. Use topics other than driving for at least half of them.
+Make one input file of each kind the README says will be graded, in the README's format, and run `python3 main.py <file>` on each. Use topics other than driving for at least half of them. One file can hold several requests; each gets its own report.
 
 | Kind of input | Example `papers` for the snow question | It passes when |
 |---|---|---|
@@ -225,7 +223,7 @@ Check these on every run:
 
 - Open every arXiv link in the report. Each must lead to a real paper with the same title.
 - Every sentence shown in quotation marks can be found, word for word, in that paper's abstract on arXiv.
-- Read every "Why read it". None should say that the paper does not address the question (see "Code review", row 3).
+- Read every "Why read it". None should say that the paper does not address the question (see "Code review", row 1).
 - The run finishes. Note how long it takes (about 100 seconds on an M1 Pro; see "Execution time").
 
 ## Rules for all code
@@ -246,37 +244,78 @@ arXiv stores maths as LaTeX, so the API returns text such as `modular $A_4$ symm
 
   This is already written: use `title_match(title_a, title_b)` from `llm/arxiv_api.py`.
 
-- **LLM quotes:** `explain` needs its quote to appear word for word in the abstract. On maths-heavy abstracts the LLM may rewrite the LaTeX, so expect more retries and sometimes a paper shown without its plain-English explanation. `extract` and `summarize` point to a sentence label, so they are not affected.
+- **LLM quotes:** `explain`, `extract` and `summarize` all ask the LLM for a sentence label and copy the sentence in code, so maths, double quotes and backslashes cannot break their quotes. Before 4 December, `explain` asked the LLM to copy the sentence, and every try failed on a sentence with a double quote or a backslash (see "Why `explain` fails").
 
-## Code review (4 December 2026, commit `5c4a229`)
+## Code review (4 December 2026, commit `e35f6a6`)
 
-The whole program was run twice on the README's example question, with three recommended papers: `10.48550/arXiv.1706.03762`, `{"doi": "10.48550/arXiv.2101.99999", "title": "A paper my advisor told me about"}` and `10.48550/arXiv.2008.05402`.
+**First, push commit `e35f6a6`.** It fixes `requirements.txt`, but it is only on this computer. GitHub still has the old file, which pins `ollama==0.3.3`. In that version the LLM's answer is a plain dict, but `screener.py`, `summarizer.py` and `explainer.py` read it as `output.response`. Earlier today the old file was installed on this computer, and a run ended after 56 s with **no papers**: every `screen` call failed with `'dict' object has no attribute 'response'`. Anyone who clones from GitHub and installs from the file gets the same result. The code imports nothing outside Python itself except `ollama` (checked by running it in a fresh virtual environment with only that package).
 
-- **With the packages from `requirements.txt` installed** (ollama 0.3.3): the run ended after 56 s with **no papers**. Every `screen` call failed with `'dict' object has no attribute 'response'`, all 17 papers found were skipped, and both real recommended papers were reported as `UNCHECKED`.
-- **With ollama 0.6.5** in a fresh virtual environment, and nothing else installed: the run took 101 s. The statuses were right (`REAL_NOT_FIT`, `BROKEN`, `REAL_FITS`, with the screener's reason for the paper that does not fit), and 5 papers were ranked, `2008.05402` first.
+The whole program was run with `python3 main.py <file>` on a file with two requests:
+
+- The README's example question, with `10.48550/arXiv.1706.03762`, `{"doi": "10.48550/arXiv.2101.99999", "title": "A paper my advisor told me about"}` and `10.48550/arXiv.2008.05402`. The statuses were right: `REAL_NOT_FIT` (with the screener's reason), `BROKEN`, `REAL_FITS`. 5 papers were ranked, `2008.05402` first. 92 s.
+- "uhh so how is, like, machine learning used to, you know, find new antibiotics?", with no recommended papers. The queries were about the question (for example "machine learning antibiotic discovery"), and 5 papers were ranked. 75 s. This is the first run on a topic other than driving.
 
 What to fix, most serious first. Each person changes their own file.
 
 | # | File | Problem | What happens | Fix |
 |---|---|---|---|---|
-| 1 | `requirements.txt` | It pins `ollama==0.3.3`. In that version the LLM's answer is a plain dict, but `screener.py`, `summarizer.py` and `explainer.py` read it as `output.response`. On 4 December at 11:10, `pip install -r requirements.txt` was run on this computer and replaced ollama 0.6.3 with 0.3.3. The file also lists about 40 packages the code never imports (Jupyter, pandas, numpy, pymupdf, `schema` ...). | No paper can be screened, so no paper is ranked: every graded question fails. Anyone who follows the usual setup step gets this. | Replace the whole file with one line: `ollama>=0.4`. The code imports nothing else outside Python itself (checked by running it in a fresh virtual environment with only that package). |
-| 2 | `main.py` | Has no `load_request`, and `main()` never reads a file. The README says the grader "gives each question as a JSON file ... and runs your `main.py` on it". | `python3 main.py request.json` ignores the file and waits for typing. A recommended paper given as a dict (with a title or abstract) cannot be entered at all. | Add `load_request` and read the path from `sys.argv` (see "Functions"). |
-| 3 | `main.py` | Screening stops as soon as 5 papers fit, so the ranking has exactly 5 papers to put in order and cannot leave out a weak one. | In the test run, the "Why read it" of papers 3, 4 and 5 said the paper does not address the question, for example: "The paper does not address the research question of how self-driving cars see the road when it snows." The README gives the point only when each paper "fits the question". | Keep screening until about 8 papers fit, or until all of round 1 is screened. Then leave out papers graded below 50 (the grading scale's "partially relevant" starts at 50) before taking the top 5. Measured cost: about 1 s per extra `screen` and 2.6 s per extra grade. |
-| 4 | `main.py` | Wider search rounds add at most 3 papers each (`EXTRA_ROUND_TOTAL = 3`), but round 2 still sends one arXiv request per query. Round 1 takes only 3 papers per query (`MAX_PER_QUERY = 3`). | In the failed run, round 2 took 9 s to find 3 papers. If round 1 finds too few, at most 18 papers are ever screened. | Take more per query in round 1 (for example `MAX_PER_QUERY = 6`, 24 in all). An arXiv request takes the same time whether it returns 3 papers or 6, and early stopping means the extra papers are only screened when needed. |
-| 5 | `main.py`, `main_adjust.py` | Two versions of the pipeline. `main_adjust.py` shows the elapsed time on each line, takes up to 10 or 20 papers per query, and screens every paper found (no stop at 5). | The grader runs `main.py`; a fix made in one file is easily missed in the other. | Keep `main.py`, copy over the elapsed-time display from `main_adjust.py`, and delete `main_adjust.py`. |
-| 6 | `main.py` | When a real recommended paper cannot be screened, `_verify_and_screen` sets its status to `unchecked`. This plan uses `unchecked` to mean arXiv could not be reached. | In the failed run, two real papers were shown as `UNCHECKED`, as if arXiv could not find them. | Keep the status `real` and say in `message` that the paper could not be screened. |
-| 7 | `main.py` | `_call_verifier` tries 4 function names and guesses the arguments with `inspect`, to cope with versions of `verifier.py` that no longer exist. | Works, but is 30 lines that are hard to explain in the code description. | Call `check_citation(entry)` directly. |
-| 8 | `llm/explainer.py` | The quote must be copied character for character. | In the test run, 1 of 5 papers had no explanation ("no usable explanation after 3 tries"). | Ask for a sentence label, as `extract` and `summarize` do, and look the sentence up. |
-| 9 | `llm/clarifier.py` | Marked the README question as unclear (`is_clear` false) only because of its filler words, although its own rules say "Filler words alone do not make a question unclear." It also has no `if __name__ == "__main__":` test block. | The report printed "Clarification note: Removed filler words and polite phrases to clarify the question." The cleaned question itself was right. | Minor. Add a test block; consider not printing the note when the cleaned question only lost filler words. |
-| 10 | `llm/verifier.py` | `except Exception` catches every error, including mistakes in our own code, and reports them as `unchecked`. | A bug would look like a network problem. | Catch only `ConnectionError` and `ValueError`, the two errors `arxiv_api.py` raises. |
-| 11 | `llm/details.py` | The final `except Exception` also turns "Ollama is not running" into "Extract failed after 3 attempts". | The real cause is only in the traceback. | Include the last error in the message, as `summarizer.py` does. |
+| 1 | `main.py` | Screening stops as soon as 5 papers fit, so the ranking has exactly 5 papers to put in order and cannot leave out a weak one. "Why read it" shows the grader's `reason`, even when it is negative. Commit `aa5e889` made the screener stricter, but on the README question the same 5 papers were included as before. | **In both runs, papers 3, 4 and 5 had a "Why read it" saying the paper does not address the question**, for example "The paper does not address the research question of how self-driving cars see the road when it snows." The README gives the point only when each paper "fits the question". | Two parts. (a) No extra LLM calls: show the screener's reason for including the paper (`paper["screening"]["reason"]`) as "Why read it", or show it when the grade is below 50. (b) Keep screening until about 8 papers fit, or until all of round 1 is screened, and leave out papers graded below 50 (the grading scale's "partially relevant" starts at 50). Measured cost: about 1 s per extra `screen` and 2.6 s per extra grade. |
+| 2 | `main.py` | Wider search rounds add at most 3 papers each (`EXTRA_ROUND_TOTAL = 3`), but round 2 still sends one arXiv request per query. Round 1 takes only 3 papers per query (`MAX_PER_QUERY = 3`). | In an earlier run, round 2 took 9 s to find 3 papers. If round 1 finds too few, at most 18 papers are ever screened, so fewer than 5 may fit. This matters more if row 1 (b) is done. | Take more per query in round 1 (for example `MAX_PER_QUERY = 6`, 24 in all). An arXiv request takes the same time whether it returns 3 papers or 6, and early stopping means the extra papers are only screened when needed. |
+| 3 | `main.py`, `main_adjust.py` | Two versions of the pipeline. `main_adjust.py` shows the elapsed time on each line, takes up to 10 or 20 papers per query, screens every paper found (no stop at 5), and cannot read a JSON file. | The grader runs `main.py`; a fix made in one file is easily missed in the other. | Keep `main.py`, copy over the elapsed-time display from `main_adjust.py`, and delete `main_adjust.py`. |
+| 4 | `main.py` | When a real recommended paper cannot be screened, `_verify_and_screen` sets its status to `unchecked`. This plan uses `unchecked` to mean arXiv could not be reached. | In the run with ollama 0.3.3, two real papers were shown as `UNCHECKED`, as if arXiv could not find them. | Keep the status `real` and say in `message` that the paper could not be screened. |
+| 5 | `main.py` | `_call_verifier` tries 4 function names and guesses the arguments with `inspect`, to cope with versions of `verifier.py` that no longer exist. | Works, but is 30 lines that are hard to explain in the code description. | Call `check_citation(entry)` directly. |
+| 6 | `llm/explainer.py` | **Fixed on 4 December, not committed yet.** The model had to copy its quote character for character inside a JSON string, and could not for a sentence with a double quote or a backslash. | Paper `2011.10753` had no explanation in both runs. | Now asks for a sentence label and copies the sentence in code. See "Why `explain` fails". |
+| 7 | `llm/clarifier.py` | Marks a question as unclear only because of its filler words, although its own rules say "Filler words alone do not make a question unclear." It also has no `if __name__ == "__main__":` test block. | Happened on both questions. For the antibiotics question the report said "The question is unclear because it uses filler words like 'uhh', 'so', 'like', and 'you know', which make it hard to understand the topic and the researcher's goal", next to a correct cleaned question. | Add a test block. Consider not printing the note when the cleaned question only lost filler words. |
+| 8 | `llm/verifier.py` | `except Exception` catches every error, including mistakes in our own code, and reports them as `unchecked`. | A bug would look like a network problem. | Catch only `ConnectionError` and `ValueError`, the two errors `arxiv_api.py` raises. |
+| 9 | `llm/details.py` | The final `except Exception` also turns "Ollama is not running" into "Extract failed after 3 attempts". | The real cause is only in the traceback. | Include the last error in the message, as `summarizer.py` does. |
+| 10 | `main.py` | When a recommended paper has an empty `doi` and a `title`, as in `test.json`, the progress line names it by the researcher's title: "Checking recommended citation 'A paper my advisor told me about' with arXiv...". | The report itself is right (`(no DOI) — BROKEN`, no title). Only the progress line shows a title that arXiv has not confirmed. | Minor. In `_entry_label`, show the DOI, or "(no DOI)". |
 
-Fixed since the review earlier on 4 December (commit `d4e9ee0`):
+### Why `explain` fails
 
-- `search.py` works for any topic, and `main.py` falls back to `fallback_query` if it fails.
-- `clarifier.py` is written.
-- `rank.py`: no `import schema`, the example runs only under `if __name__ == "__main__":`, `rank_papers` sorts on `grade`, and the grade is checked to be between 0 and 100.
-- `main.py` joins all the tools, and a failure in one step becomes a warning instead of stopping the run.
+Tested on 4 December 2026 with `llama3.2`, calling `explain` and its prompt directly.
+
+`explain` accepts an answer only if its `quote` appears word for word in the abstract (`quote in paper_text`). The model writes its answer as JSON, and in a JSON string a double quote must be written `\"` and a backslash `\\`. `llama3.2` does not do this. It changes the characters instead, so the quote no longer matches.
+
+| Abstract | Tries that passed |
+|---|---|
+| `2011.10753`, which contains `"road rules"` | 0 of 3. The model wrote `road rules`, `'road rules'` and `“road rules”` (curly quotes). A 4th try stopped with an Ollama error: "prediction aborted, token repeat limit reached". |
+| `2009.10282`, `2411.06009`, `2005.11248` (no quotes or backslashes) | 18 of 18 |
+| A sample abstract from `data/cases.json`, as it is | 5 of 5 calls to `explain` |
+| The same abstract with a word in double quotes added to each sentence | 0 of 5 (15 LLM calls) |
+| The same abstract with `$x_{1}$` added to each sentence | 5 of 5 |
+| The same abstract with `$\alpha_{1}$` added to each sentence | 0 of 5 |
+| Test version that asks for a sentence label (`"S3"`) and copies the sentence in code, on the abstract with double quotes | 5 of 5, and every quote was a sentence of the abstract |
+| The same test version on the abstract as it is | 5 of 5 |
+
+Three more things made it worse before the fix:
+
+- **The retry sends the same prompt again.** When the sentence has a double quote, every try fails the same way.
+- **An Ollama error is not retried.** `explain` does not catch `ollama.ResponseError`, so the "token repeat limit" error ends `explain` at once, and `main.py` reports "Explanation failed".
+- **`score.py explainer` cannot catch it.** None of the 10 papers in `data/cases.json` and `data/my_cases/` has a double quote, a `$` or a backslash. Add a few such abstracts to `data/my_cases/explainer.json`.
+
+**Fixed on 4 December (not committed yet).** `explain` now works like `extract` and `summarize`: the model answers `{"sentence": "S3", "explanation": "..."}`, and the code copies sentence S3 from `paper_text` as `quote`. What `explain` returns is unchanged, so `main.py` and `score.py` needed no change. Also changed:
+
+- An Ollama error (`ollama.ResponseError`) now counts as a failed try and is tried again.
+- When all 3 tries fail, the error message gives the last problem, such as "the sentence label 'S9' is not in the paper".
+- An abstract without `[S1]` labels is numbered first, with `split_sentences`, so `python3 llm/explainer.py` still works on its plain sample.
+
+Results after the change:
+
+| Test | Before | After |
+|---|---|---|
+| The sample abstract as it is | 5 of 5 | 5 of 5 |
+| With a word in double quotes in each sentence | 0 of 5 | 5 of 5 |
+| With `$\alpha_{1}$` in each sentence | 0 of 5 | 5 of 5 |
+| `2011.10753` from arXiv | 0 of 3 tries | 5 of 5 |
+| `python3 score.py explainer` | not measured | 40 of 40 |
+
+Every quote was a sentence of its abstract, word for word. Still worth doing: add abstracts with double quotes and backslashes to `data/my_cases/explainer.json`, so that `score.py` checks this from now on.
+
+Fixed since the last review (commit `5c4a229`):
+
+- `main.py` reads the README's JSON format from a file named on the command line, checks the file before any LLM call, and runs every request in it (commit `6df33ab`).
+- `requirements.txt` holds only `ollama>=0.6` (commit `e35f6a6`, not pushed yet).
+- `test.json` gives three ready-made requests with unusual recommended papers (commit `fb82011`).
 
 What works well and should stay:
 
@@ -291,21 +330,21 @@ What works well and should stay:
 
 ### Whole run, measured
 
-`main.py` at commit `5c4a229`, the README's example question with the three recommended papers above, on an Apple M1 Pro with `llama3.2` in Ollama 0.40 and ollama-python 0.6.5. One run; LLM times vary between runs.
+`main.py` at commit `e35f6a6` on an Apple M1 Pro with `llama3.2` in Ollama 0.40 and ollama-python 0.6.5. One run each; LLM times vary between runs.
 
-| Step | Calls | Time |
+| Step | README question, 3 recommended papers | Antibiotics question, none |
 |---|---|---|
-| `clarify_question` (includes loading the model) | 1 LLM | 3 s |
-| `build_queries` | 1 LLM | 2 s |
-| Check and screen 3 recommended papers | 3 arXiv, 2 LLM | 8 s |
-| `find_papers`, round 1, 4 queries | 4 arXiv | 10 s |
-| `screen` until 5 papers fit (9 papers) | 9 LLM | 8 s |
-| `grade_papers` on 5 papers | 5 LLM | 13 s |
-| `extract` and `summarize` on the top 5 | 10 LLM | **41 s** |
-| `explain` the top 5 | 5 LLM, plus retries | 16 s |
-| **Total** | | **101 s** |
+| `clarify_question` (the first includes loading the model) | 4 s | 2 s |
+| `build_queries` | 1 s | 0 s (under 1 s) |
+| Check and screen the recommended papers (3 arXiv requests, 2 `screen` calls) | 8 s | none |
+| `find_papers`, round 1, 4 queries (4 arXiv requests) | 10 s | 10 s |
+| `screen` until 5 papers fit | 7 s (5 papers) | 8 s (5 papers) |
+| `grade_papers`, then `extract`, `summarize` and `explain` on the top 5 (25 LLM calls) | 61 s | 55 s |
+| **Total** | **92 s** | **75 s** |
 
-The estimate for the plan's earlier flow (screening 30 papers, then `extract` and `summarize` on every paper that fits) was about 5 minutes. Commit `5c4a229` made the three biggest savings from the list below: `extract` and `summarize` on the top 5 only, grading on the abstract only, and stopping early.
+The earlier run at commit `5c4a229` (101 s, same README request) split the last row into: grading 13 s, `extract` and `summarize` **41 s**, `explain` 16 s. The antibiotics question ran second in the same file, with the model already loaded.
+
+The estimate for the plan's first flow (screening 30 papers, then `extract` and `summarize` on every paper that fits) was about 5 minutes. Commit `5c4a229` made the three biggest savings from the list below: `extract` and `summarize` on the top 5 only, grading on the abstract only, and stopping early.
 
 ### Cost of each step, measured on its own
 
@@ -328,14 +367,14 @@ Same computer, with the sample papers in `data/cases.json`.
 
 ### How to make it faster
 
-| # | Change | State | Saving in the run above |
+| # | Change | State | Saving, from the measured runs |
 |---|---|---|---|
 | 1 | Run `extract` and `summarize` on the top 5 only, after ranking | **Done** in `5c4a229` | About 2 minutes compared with the earlier flow |
 | 2 | Grade on `paper_text` only (`grade_papers`, not `grade_multiple_aspects`) | **Done** | Would otherwise double the 13 s of grading |
-| 3 | Screen in order and stop early | **Done**, but it stops at exactly 5; see "Code review", row 3 | Stopping at 8 would cost back about 10 to 15 s |
-| 4 | Drop `extract` and `summarize` from the report | Team decision | 41 s, bringing a run to about 60 s. The README asks only for the title, the link and why to read each paper; "Why read it" and the quote from `explain` already cover that. |
-| 5 | Look up all recommended papers in one arXiv request | To do, in `arxiv_api.py` | About 3 s per recommended paper after the first (the 3 papers above: about 9 s down to 4 s). arXiv leaves out an ID that does not exist but refuses the whole request if one ID is badly written, so fall back to one request per ID when it refuses. |
-| 6 | Ask the LLM for a sentence label in `explain` ("Code review", row 8) | To do | Fewer retries, about 4 s each; the slowest `explain` above took 6 s and still failed |
+| 3 | Screen in order and stop early | **Done**, but it stops at exactly 5; see "Code review", row 1 | Stopping at 8 would cost back about 10 to 15 s |
+| 4 | Drop `extract` and `summarize` from the report | Team decision | 41 s (measured at `5c4a229`), bringing a run to about 50 to 60 s. The README asks only for the title, the link and why to read each paper; "Why read it" and the quote from `explain` already cover that. |
+| 5 | Look up all recommended papers in one arXiv request | To do, in `arxiv_api.py` | About 3 s per recommended paper after the first (the 3 papers in the README run: about 8 s down to 4 s). arXiv leaves out an ID that does not exist but refuses the whole request if one ID is badly written, so fall back to one request per ID when it refuses. |
+| 6 | Ask the LLM for a sentence label in `explain` | **Done** (not committed yet) | About 12 s for each paper whose abstract has a double quote or a backslash (3 failed tries), and that paper now gets its explanation |
 | 7 | Send the queries as one request joined with `OR` | Team decision | About 7 s of the 10 s search. arXiv then sorts all results together, so one query's papers can push out another's. |
 | 8 | Keep the model loaded (`keep_alive="30m"` in each `ollama.generate` call) | To do | 3 s per question when Ollama has been idle for about 5 minutes |
 | 9 | Grade while screening, in one call | Team decision | Up to 13 s; changes `screener.py` and its score in `score.py` |
@@ -343,13 +382,13 @@ Same computer, with the sample papers in `data/cases.json`.
 
 Not worth doing: running several LLM calls at the same time. Ollama on this computer serves one request at a time, and 4 threads were slower than 1.
 
-Not recommended: halving the number of papers found to save time. In the run above only 9 papers were screened before 5 fit, which took 8 s. Finding fewer papers saves little and makes it more likely that fewer than 5 fit.
+Not recommended: halving the number of papers found to save time. In the test runs only 5 to 9 papers were screened before 5 fit, which took 7 to 8 s. Finding fewer papers saves little and makes it more likely that fewer than 5 fit.
 
 ## To decide as a team
 
-- Which file is the program: `main.py` or `main_adjust.py`? Delete the other.
-- Stop screening at 5 papers that fit, or screen more so the ranking can leave out weak papers ("Code review", row 3)?
-- Keep `extract` and `summarize` in the report? Without them a run takes about 60 s instead of about 100 s.
+- Which file is the program: `main.py` or `main_adjust.py`? Only `main.py` reads the JSON file. Delete the other.
+- Stop screening at 5 papers that fit, or screen more so the ranking can leave out weak papers ("Code review", row 1)? In both test runs, 3 of the 5 papers shown had a "Why read it" saying they do not address the question.
+- Keep `extract` and `summarize` in the report? Without them a run takes about 50 to 60 s instead of 75 to 100 s.
 - Ranking uses the abstract only. The expected workflow says to rank "using the extracted details and summaries". Do we pass those to `grade_papers` as well? (This would undo saving 1.)
 - Show exactly 5 papers, or more?
 - Should `screen` also give the grade, so that each paper needs one LLM call in place of two?
