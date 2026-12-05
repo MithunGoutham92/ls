@@ -38,6 +38,10 @@ abstract. Include only when the abstract explicitly supports the central
 relationship in the research question and satisfies the criteria. Shared
 keywords or a broadly applicable method are insufficient. If the connection
 requires an unstated application, exclude and identify the missing evidence.
+Before returning include, make sure the reason points to evidence in
+the abstract that the paper studies the required task in the question.
+If the reason only describes a different task, return exclude and
+name the required task that the abstract does not address.
 """
 
 examples = """
@@ -56,6 +60,10 @@ Question: How are transformer models used to forecast urban electricity demand?
 Paper: Attention Is All You Need. The abstract describes a sequence model
 evaluated on machine translation and constituency parsing.
 Output: {"reason": "It evaluates a general sequence model on language tasks and provides no evidence about urban electricity demand forecasting.", "decision": "exclude"}
+
+Question: How do attention-based models translate between languages?
+Paper: We train an audio-aware language model to distinguish present and absent sounds and evaluate it on audio understanding tasks.
+Output: {"reason": "It evaluates audio understanding and provides no evidence about translation between languages.", "decision": "exclude"}
 """
 
 output_format = """
@@ -132,4 +140,6 @@ if __name__ == "__main__":
     paper = input("Paper text: ")
     question = input("Research question: ")
     criteria = input("Screening criteria: ").strip()
-    print(screen(paper, question, criteria or "Include papers that help answer the question."))
+    print(
+        screen(paper, question, criteria
+               or "Include papers that help answer the question."))
