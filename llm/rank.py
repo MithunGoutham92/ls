@@ -29,9 +29,12 @@ GRADE_SCHEMA = {
 
 INSTRUCTION = """You are an academic research assistant evaluating a paper's relevance.
 Use only the supplied paper text, not outside knowledge. Consider its actual
-research objective, methods, data, and findings. Do not give a high score merely
-because it shares keywords with the research question. Evaluate relevance, not
-paper quality. Return a JSON object with an integer grade from 0 to 100 and a
+research objective, methods, data, and findings. Identify the specific subject
+and task in the question. If the paper studies a different subject, assign a
+score below 30 even if it uses a similar method or addresses similar noise,
+data, or evaluation conditions. Give a score of at least 50 only if the paper
+studies the question's subject and addresses at least part of its task.
+Evaluate relevance, not paper quality. Return a JSON object with an integer grade from 0 to 100 and a
 concise reason supported by the supplied text."""
 
 DEFINITIONS = """Relevance scale:
@@ -104,6 +107,9 @@ def grade_papers(question: str, paper_list: list, Grading_Aspect: str) -> dict:
         if not isinstance(paper_text, str) or not paper_text.strip():
             continue
 
+        title = paper.get("title")
+        if isinstance(title, str) and title.strip():
+            paper_text = f"Title: {title}\n\nAbstract:\n{paper_text}"
         prompt = build_prompt(question.strip(), paper_text)
         for _ in range(MAX_ATTEMPTS):
             try:

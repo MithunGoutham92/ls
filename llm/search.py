@@ -50,7 +50,11 @@ Each query must:
 - be useful for searching paper titles and abstracts
 
 Query quality rules:
-- Preserve the central subject and research aim from the question.
+- In every query, name the distinctive subject from the question or a standard
+  synonym for it. Keep multiword terms together. General fields such as astronomy
+  or medicine alone are too broad when the question names a specific subject.
+- Put the subject and the exact research aim in the first query. Vary methods
+  or secondary constraints across the other queries while preserving the subject.
 - Make queries varied using close synonyms, established technical terms, or
   alternate phrasings of the same research topic.
 - Keep every query focused on the question. Do not switch to a neighboring topic
@@ -63,7 +67,7 @@ Example input: How is machine learning used to identify potential new antibiotic
 Example output: {{"queries": ["machine learning antibiotic discovery", "computational antimicrobial discovery", "antibiotic compound screening", "antimicrobial activity prediction"]}}
 
 Example input: How do self-driving cars detect pedestrians in heavy rain?
-Example output: {{"queries": ["autonomous vehicle pedestrian detection", "rain pedestrian recognition", "adverse weather object detection", "vehicle perception heavy rain"]}}
+Example output: {{"queries": ["pedestrian detection heavy rain", "pedestrian recognition adverse weather", "automotive pedestrian detection rain", "pedestrian sensing rainy conditions"]}}
 
 Research question: {question}
 '''

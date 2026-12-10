@@ -1,12 +1,13 @@
-from collections import Counter
 import argparse
 import inspect
 import json
+import re
 
 from llm.arxiv_api import find_papers
 from llm.clarifier import clarify_question
 from llm.details import extract
 from llm.explainer import explain
+from llm.rank import grade_papers
 from llm.screener import screen
 from llm.search import build_queries, fallback_query
 from llm.summarizer import summarize
@@ -16,11 +17,13 @@ import llm.verifier as verifier_module
 # Pipeline settings: keep at most five final papers and cap API candidates to control runtime.
 AUDIENCE = "a new student in a research lab"
 TOP_N = 5
+MIN_RELEVANCE = 50
 MAX_SEARCH_ROUNDS = 3
-MAX_PER_QUERY = 3
-FIRST_ROUND_TOTAL = 12
-EXTRA_ROUND_TOTAL = 3
-MAX_CANDIDATES_TOTAL = 18
+MAX_PER_QUERY = 8
+DEEP_SEARCH_PER_QUERY = 16
+FIRST_ROUND_TOTAL = 24
+EXTRA_ROUND_TOTAL = 16
+MAX_CANDIDATES_TOTAL = 56
 
 
 def progress(message, started=None):
@@ -31,20 +34,17 @@ def progress(message, started=None):
 
 # Broaden the original keywords if the first search does not find five fitting papers.
 def broaden_queries(queries, round_number):
-    if round_number == 1:
-        result = []
-        for query in queries:
-            words = query.split()
-            shorter = " ".join(words[:-1]) if len(words) > 2 else query
-            if shorter and shorter not in result:
-                result.append(shorter)
-        return result or list(queries)
+    if round_number != 1:
+        # The last round revisits the focused queries at a greater result depth.
+        return list(queries)
 
-    words = [word for query in queries for word in query.split()]
-    counts = Counter(words)
-    order = {word: i for i, word in enumerate(dict.fromkeys(words))}
-    common = sorted(counts, key=lambda word: (-counts[word], order[word]))[:2]
-    return [" ".join(common)] if common else list(queries)
+    result = []
+    for query in queries:
+        words = query.split()
+        shorter = " ".join(words[:-1]) if len(words) > 2 else query
+        if shorter and shorter not in result:
+            result.append(shorter)
+    return result or list(queries)
 
 
 def _safe_text(value):
@@ -142,6 +142,13 @@ def _verify_and_screen(entry, question, criteria, started):
         return check, None
 
     if selected is None:
+        # A strong title-and-abstract match can correct a false negative from screening.
+        grade = grade_papers(question, [paper], "paper_text").get(1)
+        if grade and grade["grade"] >= 90:
+            paper.update(grade)
+            selected = paper
+
+    if selected is None:
         check["status"] = "real_not_fit"
         reason = _safe_text(paper.get("screening", {}).get("reason"))
         check["message"] = "The paper is real, but it does not fit the question."
@@ -155,29 +162,26 @@ def _verify_and_screen(entry, question, criteria, started):
     return check, selected
 
 
-def _rank_papers(question, papers, warnings, started):
-    if not papers:
-        return []
-    progress(f"Ranking {len(papers)} screened paper(s) by abstract (waiting for Ollama)...", started)
+def _grade_papers(question, papers, warnings):
     try:
-        from llm.rank import grade_papers
         grades = grade_papers(question, papers, "paper_text")
-        for index, paper in enumerate(papers, start=1):
-            info = grades.get(index, grades.get(str(index), {}))
-            if isinstance(info, dict):
-                grade = info.get("grade", 0)
-                paper["grade"] = grade if type(grade) is int and 0 <= grade <= 100 else 0
-                paper["reason"] = _safe_text(info.get("reason"))
-            else:
-                paper["grade"] = 0
-                paper["reason"] = ""
-        return sorted(papers, key=lambda p: (-p.get("grade", 0), 0 if p.get("source") == "user" else 1))
     except Exception as error:
-        warnings.append(f"Ranking failed; retaining screening order ({error}).")
-        for paper in papers:
-            paper.setdefault("grade", 0)
-            paper.setdefault("reason", paper.get("screening", {}).get("reason", ""))
-        return list(papers)
+        warnings.append(f"Relevance grading failed ({error}).")
+        grades = {}
+    for index, paper in enumerate(papers, start=1):
+        result = grades.get(index)
+        if result is None:
+            paper["grade"] = None
+            paper["reason"] = paper["screening"]["reason"]
+            warnings.append(f"Using the screening reason for {_paper_id(paper)}; grading was unavailable.")
+        else:
+            paper.update(result)
+
+
+def _rank_papers(papers):
+    return sorted(papers, key=lambda paper: (
+        -(paper["grade"] or 0), paper["source"] != "user", _paper_id(paper)
+    ))
 
 
 def run(question, user_entries=None):
@@ -202,6 +206,16 @@ def run(question, user_entries=None):
         }
     clarified = clarification.get("clarified_question") or original_question
     criteria = clarification.get("criteria") or "Include papers directly addressing the research question."
+    interrogative = r"^(how|what|which|why|when|where|who)\b"
+    original_start = re.match(interrogative, original_question.lower())
+    clarified_start = re.match(interrogative, clarified.lower())
+    if original_start and clarified_start and original_start[1] != clarified_start[1]:
+        clarified = original_question
+        criteria = "Include papers that directly address the task in the research question."
+        clarification = {
+            "is_clear": True,
+            "note": "",
+        }
     progress(f"Clarification finished: {clarified}", started)
     # 2) Convert the clarified question into arXiv search queries.
 
@@ -254,16 +268,20 @@ def run(question, user_entries=None):
 
             verified = check.get("paper")
 
-            if isinstance(verified, dict) and _paper_id(verified):
-                seen_ids.add(_paper_id(verified))
-
-            if paper is not None:
+            identifier = _paper_id(verified) if isinstance(verified, dict) else None
+            if paper is not None and identifier not in seen_ids:
                 fitting_papers.append(paper)
+            if identifier:
+                seen_ids.add(identifier)
 
             progress(
                 f"Citation status: {check.get('status', 'unknown')}",
                 started
             )
+
+    ungraded_citations = [paper for paper in fitting_papers if "grade" not in paper]
+    if ungraded_citations:
+        _grade_papers(clarified, ungraded_citations, warnings)
 
     # 4) Search arXiv for additional papers.
     progress("Step 4/8: searching arXiv...", started)
@@ -304,7 +322,7 @@ def run(question, user_entries=None):
             found = find_papers(
                 current_queries,
                 exclude_ids=seen_ids | searched_ids,
-                max_per_query=MAX_PER_QUERY,
+                max_per_query=DEEP_SEARCH_PER_QUERY if round_index == 2 else MAX_PER_QUERY,
                 max_total=round_limit
             )
 
@@ -359,6 +377,11 @@ def run(question, user_entries=None):
                     continue
 
                 if selected is not None:
+                    _grade_papers(clarified, [selected], warnings)
+                    grade = selected["grade"]
+                    if grade is not None and grade < MIN_RELEVANCE:
+                        progress(f"Excluded {identifier}: relevance grade {grade}/100.", started)
+                        continue
                     fitting_papers.append(selected)
 
                     progress(
@@ -385,7 +408,8 @@ def run(question, user_entries=None):
             if not current_queries:
                 current_queries = [fallback_query(clarified)]
 
-            progress("Broadening search queries.", started)
+            action = "Broadening search queries." if round_index == 0 else "Searching deeper in the focused queries."
+            progress(action, started)
 
     progress(
         f"Search completed. Found {len(fitting_papers)} relevant papers.",
@@ -396,7 +420,7 @@ def run(question, user_entries=None):
     if len(fitting_papers) < TOP_N:
         warnings.append(f"Found {len(fitting_papers)} relevant paper(s), fewer than {TOP_N}.")
 
-    ranking = _rank_papers(clarified, fitting_papers, warnings, started)
+    ranking = _rank_papers(fitting_papers)
     for rank_number, paper in enumerate(ranking, start=1):
         paper["rank"] = rank_number
     top_papers = ranking[:TOP_N]
