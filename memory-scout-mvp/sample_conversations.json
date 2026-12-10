@@ -1,0 +1,346 @@
+[
+  {
+    "id": "fictional-python",
+    "title": "Python practice — fictional",
+    "create_time": 1767225600,
+    "update_time": 1767260000,
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "fictional-python-node-1"
+        ]
+      },
+      "fictional-python-node-1": {
+        "id": "fictional-python-node-1",
+        "parent": "root",
+        "children": [
+          "fictional-python-node-2"
+        ],
+        "message": {
+          "id": "fictional-python-message-1",
+          "author": {
+            "role": "user",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1767229200,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "I'm learning Python. I completed list and dictionary exercises. I still confuse mutable and immutable values."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "metadata": {},
+          "recipient": "all",
+          "channel": null
+        }
+      },
+      "fictional-python-node-2": {
+        "id": "fictional-python-node-2",
+        "parent": "fictional-python-node-1",
+        "children": [
+          "fictional-python-node-3",
+          "fictional-python-inactive"
+        ],
+        "message": {
+          "id": "fictional-python-message-2",
+          "author": {
+            "role": "assistant",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1767232800,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "You could try decorators and async functions next. This is a suggestion, not something you have completed."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "metadata": {},
+          "recipient": "all",
+          "channel": null
+        }
+      },
+      "fictional-python-node-3": {
+        "id": "fictional-python-node-3",
+        "parent": "fictional-python-node-2",
+        "children": [
+          "fictional-python-node-4"
+        ],
+        "message": {
+          "id": "fictional-python-message-3",
+          "author": {
+            "role": "user",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1767236400,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "How does try/except work? Next I want to practice functions."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "metadata": {},
+          "recipient": "all",
+          "channel": null
+        }
+      },
+      "fictional-python-node-4": {
+        "id": "fictional-python-node-4",
+        "parent": "fictional-python-node-3",
+        "children": [
+          "fictional-python-node-5"
+        ],
+        "message": {
+          "id": "fictional-python-message-4",
+          "author": {
+            "role": "assistant",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1767240000,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "My recommendation is to build a weather API project next week."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "metadata": {},
+          "recipient": "all",
+          "channel": null
+        }
+      },
+      "fictional-python-node-5": {
+        "id": "fictional-python-node-5",
+        "parent": "fictional-python-node-4",
+        "children": [],
+        "message": {
+          "id": "fictional-python-message-5",
+          "author": {
+            "role": "user",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1767243600,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "I haven't built the weather API project yet."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "metadata": {},
+          "recipient": "all",
+          "channel": null
+        }
+      },
+      "fictional-python-inactive": {
+        "id": "fictional-python-inactive",
+        "parent": "fictional-python-node-2",
+        "children": [],
+        "message": {
+          "id": "fictional-python-inactive-message",
+          "author": {
+            "role": "user"
+          },
+          "create_time": 1790000000,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "I have already mastered decorators and asynchronous Python programming. This is an inactive alternative branch."
+            ]
+          }
+        }
+      }
+    },
+    "current_node": "fictional-python-node-5"
+  },
+  {
+    "id": "fictional-cooking",
+    "title": "Bread baking — unrelated fictional topic",
+    "create_time": 1767225600,
+    "update_time": 1767260000,
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "fictional-cooking-node-1"
+        ]
+      },
+      "fictional-cooking-node-1": {
+        "id": "fictional-cooking-node-1",
+        "parent": "root",
+        "children": [
+          "fictional-cooking-node-2"
+        ],
+        "message": {
+          "id": "fictional-cooking-message-1",
+          "author": {
+            "role": "user",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1767229200,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "I baked a sourdough loaf yesterday. The crust was too dark."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "metadata": {},
+          "recipient": "all",
+          "channel": null
+        }
+      },
+      "fictional-cooking-node-2": {
+        "id": "fictional-cooking-node-2",
+        "parent": "fictional-cooking-node-1",
+        "children": [],
+        "message": {
+          "id": "fictional-cooking-message-2",
+          "author": {
+            "role": "assistant",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1767232800,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Try reducing the oven temperature slightly for your next loaf."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "metadata": {},
+          "recipient": "all",
+          "channel": null
+        }
+      }
+    },
+    "current_node": "fictional-cooking-node-2"
+  },
+  {
+    "id": "fictional-python-update",
+    "title": "Python progress update — fictional",
+    "create_time": 1767225600,
+    "update_time": 1767260000,
+    "mapping": {
+      "root": {
+        "id": "root",
+        "message": null,
+        "parent": null,
+        "children": [
+          "fictional-python-update-node-1"
+        ]
+      },
+      "fictional-python-update-node-1": {
+        "id": "fictional-python-update-node-1",
+        "parent": "root",
+        "children": [
+          "fictional-python-update-node-2"
+        ],
+        "message": {
+          "id": "fictional-python-update-message-1",
+          "author": {
+            "role": "user",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1767229200,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "I finished a small word-count script using a dictionary. Functions still feel confusing."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "metadata": {},
+          "recipient": "all",
+          "channel": null
+        }
+      },
+      "fictional-python-update-node-2": {
+        "id": "fictional-python-update-node-2",
+        "parent": "fictional-python-update-node-1",
+        "children": [
+          "fictional-python-update-node-3"
+        ],
+        "message": {
+          "id": "fictional-python-update-message-2",
+          "author": {
+            "role": "assistant",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1767232800,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Try pytest next. These are future recommendations, not confirmed accomplishments."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "metadata": {},
+          "recipient": "all",
+          "channel": null
+        }
+      },
+      "fictional-python-update-node-3": {
+        "id": "fictional-python-update-node-3",
+        "parent": "fictional-python-update-node-2",
+        "children": [],
+        "message": {
+          "id": "fictional-python-update-message-3",
+          "author": {
+            "role": "user",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1767236400,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "I want to learn how to read JSON files next."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "metadata": {},
+          "recipient": "all",
+          "channel": null
+        }
+      }
+    },
+    "current_node": "fictional-python-update-node-3"
+  }
+]

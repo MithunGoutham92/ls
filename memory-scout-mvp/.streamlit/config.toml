@@ -1,0 +1,25 @@
+[server]
+address = "127.0.0.1"
+port = 8502
+headless = true
+maxUploadSize = 100
+enableXsrfProtection = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "dark"
+primaryColor = "#00E640"
+backgroundColor = "#050A06"
+secondaryBackgroundColor = "#0A160E"
+textColor = "#B4F7C1"
+font = "monospace"
+baseRadius = "none"
+buttonRadius = "none"
+blueColor = "#00FF41"
+blueBackgroundColor = "#0B2112"
+blueTextColor = "#A2EDB3"
