@@ -5,6 +5,9 @@ standard-library SQLite. Phase 2 LitScout and its launch command are unchanged.
 No cloud inference, accounts, vector database, automatic platform transfer or
 external upload is used.
 
+**Team members: [Start Here — English wireframes and step-by-step setup](START_HERE_EN.md).**
+Choose your name there to open your individual task.
+
 ## Start
 
 From the repository root, switch to the shared Phase 3 branch:

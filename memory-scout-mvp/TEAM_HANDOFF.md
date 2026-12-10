@@ -1,5 +1,8 @@
 # Memory Scout team handoff
 
+**New to the project? Open [Start Here — English illustrated guide](START_HERE_EN.md)
+and click your name before editing code.**
+
 Development base: `phase3-memory-scout-mvp`. See [BASELINE_STATUS.md](BASELINE_STATUS.md)
 before interpreting existing tests as final acceptance.
 
