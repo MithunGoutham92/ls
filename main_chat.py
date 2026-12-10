@@ -3,6 +3,8 @@ import argparse
 import json
 import re
 
+from llm.paper_comparison import compare_papers, comparison_hint, is_comparison_request, selected_ranks
+
 
 # Native tool calling for interactive conversation; deterministic reports for batch.
 
@@ -143,10 +145,27 @@ class LitScout:
         response = ollama.chat(model=MODEL, messages=[{"role":"system", "content":prompt}, *self._history()[:-1], {"role":"user", "content":json.dumps(context, ensure_ascii=False, default=str)}], options={"temperature":0,"num_ctx":16384})
         return self._reply(response["message"]["content"])
 
-    def _finish_research(self, report):
+    def compare_recommendations(self, question):
+        self.messages.append({"role": "user", "content": question})
+        papers = (self.latest_report or {}).get("ranking", [])
+        if len(papers) < 2:
+            return self._reply("Find at least two recommended papers before comparing them.")
+        ranks = selected_ranks(question)
+        if not 2 <= len(ranks) <= 3 or any(not 1 <= rank <= len(papers) for rank in ranks):
+            return self._reply(f"Choose two or three different paper ranks from 1 to {len(papers)}. "
+                               + comparison_hint(len(papers)))
+        try:
+            result = compare_papers(self.latest_report, ranks, MODEL)
+        except (ollama.ResponseError, ConnectionError, ValueError, KeyError, TypeError):
+            return self._reply("I couldn't generate a comparison with valid abstract references. Try again.")
+        return self._reply(result)
+
+    def _finish_research(self, report, *, offer_comparison=False):
         self.remember_report(report)
         # The deterministic report is the only paper list shown to the user.
-        return self._reply(format_report(report))
+        output = format_report(report)
+        hint = comparison_hint(len(report.get("ranking", []))) if offer_comparison else ""
+        return self._reply(f"{output}\n\n{hint}" if hint else output)
 
     def classify_intent(self, question):
         q = question.strip().lower()
@@ -170,6 +189,8 @@ class LitScout:
         return self.classify_intent(question) == "NEW_RESEARCH"
 
     def chat(self, question: str) -> str:
+        if is_comparison_request(question):
+            return self.compare_recommendations(question)
         intent = self.classify_intent(question)
         self.messages.append({"role":"user","content":question})
         if intent != "NEW_RESEARCH":
@@ -196,7 +217,7 @@ class LitScout:
         self.latest_report = None
         self.last_research_question = target
         report = function(target)
-        return self._finish_research(report)
+        return self._finish_research(report, offer_comparison=True)
 
     def batch_research(self, question, papers, supplied):
         self.messages.append({"role":"user","content":question})
