@@ -18,12 +18,12 @@ import llm.verifier as verifier_module
 AUDIENCE = "a new student in a research lab"
 TOP_N = 5
 MIN_RELEVANCE = 50
-MAX_SEARCH_ROUNDS = 3
-MAX_PER_QUERY = 8
-DEEP_SEARCH_PER_QUERY = 16
-FIRST_ROUND_TOTAL = 24
-EXTRA_ROUND_TOTAL = 16
-MAX_CANDIDATES_TOTAL = 56
+MAX_SEARCH_ROUNDS = 5
+MAX_PER_QUERY = 12
+DEEP_SEARCH_PER_QUERY = 30
+FIRST_ROUND_TOTAL = 30
+EXTRA_ROUND_TOTAL = 24
+MAX_CANDIDATES_TOTAL = 126
 
 
 def progress(message, started=None):
@@ -32,19 +32,36 @@ def progress(message, started=None):
     print(f"[LitScout] {message}", flush=True)
 
 
-# Broaden the original keywords if the first search does not find five fitting papers.
-def broaden_queries(queries, round_number):
-    if round_number != 1:
-        # The last round revisits the focused queries at a greater result depth.
-        return list(queries)
-
-    result = []
-    for query in queries:
-        words = query.split()
-        shorter = " ".join(words[:-1]) if len(words) > 2 else query
-        if shorter and shorter not in result:
-            result.append(shorter)
-    return result or list(queries)
+def alternative_queries(question, used_queries, rejected_titles, warnings):
+    """Ask the local model for new domain-specific search terms."""
+    try:
+        import ollama
+        prompt = """Generate 3 to 5 new arXiv keyword queries for the research question.
+Use synonyms, established technical terminology and relevant subtopics.
+Keep the original scientific domain. Avoid repeating previous queries.
+Do not remove essential concepts just to broaden the search.
+Examples:
+Heart attack prevention -> myocardial infarction prevention; coronary disease risk factors; primary cardiovascular prevention.
+Hamiltonian mechanics -> canonical transformations; Hamilton equations dynamics; symplectic integration.
+Return a JSON object with a queries array of short keyword strings only."""
+        result = ollama.generate(model="llama3.2", prompt=prompt + "\n" + json.dumps({
+            "question": question, "previous_queries": used_queries,
+            "rejected_titles": rejected_titles[-8:]}, ensure_ascii=False),
+            format="json", options={"temperature": 0.2})
+        values = json.loads(result["response"])["queries"]
+        if not isinstance(values, list):
+            raise ValueError("Expected a list of queries")
+        seen = {q.casefold() for q in used_queries}
+        fresh = []
+        for q in values:
+            if isinstance(q, str) and 2 <= len(q.split()) <= 8 and q.strip().casefold() not in seen:
+                fresh.append(q.strip())
+                seen.add(q.strip().casefold())
+        if fresh:
+            return fresh[:5]
+    except Exception as error:
+        warnings.append(f"Alternative query generation failed ({error}); retrying at greater depth.")
+    return []
 
 
 def _safe_text(value):
@@ -172,7 +189,7 @@ def _grade_papers(question, papers, warnings):
         result = grades.get(index)
         if result is None:
             paper["grade"] = None
-            paper["reason"] = paper["screening"]["reason"]
+            paper["reason"] = paper.get("screening", {}).get("reason", "Relevance grading unavailable.")
             warnings.append(f"Using the screening reason for {_paper_id(paper)}; grading was unavailable.")
         else:
             paper.update(result)
@@ -286,7 +303,10 @@ def run(question, user_entries=None):
     # 4) Search arXiv for additional papers.
     progress("Step 4/8: searching arXiv...", started)
 
-    current_queries = queries
+    current_queries = list(queries)
+    used_queries = list(queries)
+    rejected_titles = []
+    rejected_candidates = []
 
     if not current_queries:
         current_queries = [fallback_query(clarified)]
@@ -322,7 +342,7 @@ def run(question, user_entries=None):
             found = find_papers(
                 current_queries,
                 exclude_ids=seen_ids | searched_ids,
-                max_per_query=DEEP_SEARCH_PER_QUERY if round_index == 2 else MAX_PER_QUERY,
+                max_per_query=MAX_PER_QUERY if round_index == 0 else min(DEEP_SEARCH_PER_QUERY, MAX_PER_QUERY + 5 * round_index),
                 max_total=round_limit
             )
 
@@ -391,25 +411,34 @@ def run(question, user_entries=None):
                     )
 
                 else:
-                    progress(f"Excluded {identifier}.", started)
+                    rejected_candidates.append(paper)
+                    rejected_titles.append(paper.get("title", str(identifier)))
+                    progress(f"Screened out {identifier}; retained for possible review.", started)
 
-                if len(fitting_papers) >= TOP_N:
-                    break
-
+        # Finish evaluating the current round before choosing the top five.
         if len(fitting_papers) >= TOP_N:
             break
 
         if round_index + 1 < MAX_SEARCH_ROUNDS:
-            current_queries = broaden_queries(
-                queries,
-                round_index + 1
-            )
+            fresh = alternative_queries(clarified, used_queries, rejected_titles, warnings)
+            if fresh:
+                current_queries = fresh
+                used_queries.extend(fresh)
+                progress("Trying alternative search queries.", started)
+            else:
+                current_queries = list(queries) or [fallback_query(clarified)]
+                progress("Searching original queries at greater depth.", started)
 
-            if not current_queries:
-                current_queries = [fallback_query(clarified)]
-
-            action = "Broadening search queries." if round_index == 0 else "Searching deeper in the focused queries."
-            progress(action, started)
+    # A strong relevance grade can rescue a screening false negative.
+    if len(fitting_papers) < TOP_N and rejected_candidates:
+        progress("Reconsidering screened-out papers using relevance grading.", started)
+        for paper in rejected_candidates:
+            paper["source"] = "search"
+            _grade_papers(clarified, [paper], warnings)
+            grade = paper.get("grade")
+            if grade is not None and grade >= 75:
+                fitting_papers.append(paper)
+                progress(f"Recovered {_paper_id(paper)}: relevance grade {grade}/100.", started)
 
     progress(
         f"Search completed. Found {len(fitting_papers)} relevant papers.",
@@ -467,7 +496,7 @@ def run(question, user_entries=None):
     progress("Pipeline complete; formatting report.", started)
     return {"original_question": original_question, "clarified_question": clarified,
             "is_clear": clarification.get("is_clear", False), "note": clarification.get("note", ""),
-            "queries": queries, "citation_checks": citation_checks,
+            "queries": used_queries, "citation_checks": citation_checks,
             "ranking": top_papers, "warnings": warnings}
 
 
@@ -570,5 +599,3 @@ def _read_requests(filename):
             if not isinstance(paper, (str, dict)):
                 raise ValueError(f"Request {index}: expected a DOI string or citation object.")
     return requests
-
-

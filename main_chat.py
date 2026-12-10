@@ -12,9 +12,91 @@ TOOL_SCHEMAS = [{"type": "function", "function": {
     "parameters": {"type": "object", "properties": {
         "question": {"type": "string"}}, "required": ["question"]}
 }}]
-SYSTEM_PROMPT = """You are LitScout. For new research questions, call research to find up to five papers. For follow-ups, answer from the existing conversation and paper evidence.
-Use previous conversation for follow-ups. Never invent citations or tool results.
-The research tool produces a complete report and original abstracts. Use them to answer the question. Do not repeat the full report; Python displays it separately. Cite paper titles or URLs and distinguish evidence from inference. Reuse prior results for follow-ups."""
+SYSTEM_PROMPT = """
+You are an intent classifier for an academic research
+assistant called LitScout.
+Classify the latest user message into exactly one category: NEW_RESEARCH, FOLLOW_UP, GENERAL_CHAT
+
+NEW_RESEARCH:
+- A new academic question.
+- A different research topic.
+- An explicit request to find academic papers.
+- A request for additional papers on an existing topic.
+
+FOLLOW_UP:
+- A question about previously retrieved papers.
+- A request to explain, simplify, or compare existing
+  research results.
+- A continuation of a previous academic explanation.
+
+GENERAL_CHAT:
+- Greetings.
+- Gratitude.
+- Acknowledgments.
+- Casual conversation.
+
+IMPORTANT:
+An existing research topic does not mean that every
+subsequent question is a follow-up.
+
+Determine whether the latest message introduces a
+different topic or requests additional literature.
+
+Gratitude combined with a research request should be
+classified according to the research request, not
+the gratitude.
+
+EXAMPLES:[
+
+Input: "How to prevent heart attack?"
+Output: NEW_RESEARCH
+
+Input: "Find me some essays."
+Output: NEW_RESEARCH
+
+Input: "Can you explain essay 4?"
+Output: FOLLOW_UP
+
+Input: "Why did they use this method?"
+Output: FOLLOW_UP
+
+Input:"Thank you so much!"
+Output: GENERAL_CHAT
+
+Input: "Great, explain it in more detail."
+Output: FOLLOW_UP
+
+Input: "Great, find me five more papers."
+Output: NEW_RESEARCH
+
+Input: "My professor asked me to study data chunking."
+Output: NEW_RESEARCH
+
+Input: "I want to know about data chunking! Find me some essays about it!"
+Output: NEW_RESEARCH
+
+Input: "Tell me about Hamiltonian mechanics."
+Output: NEW_RESEARCH
+
+Input: "Can you explain the equation in paper 2?"
+Output: FOLLOW_UP
+
+Input: "I am a student who just started learning. Explain essay 3 in plain words."
+Output: FOLLOW_UP
+
+Input: "Thanks! Now find me papers about robotics."
+Output: NEW_RESEARCH
+
+Input: "That makes sense."
+Output: GENERAL_CHAT
+
+Input: "Compare paper 1 and paper 2."
+Output: FOLLOW_UP
+
+Return only the category name.
+Do not explain your classification.
+
+"""
 
 def load_dependencies():
     global ollama, run, format_report, _read_requests, TOP_N, AUDIENCE, grade_papers, extract, summarize, explain
@@ -35,102 +117,90 @@ class LitScout:
         return run(question)
 
     def remember_report(self, report):
-        if report.get("ranking"):
-            self.latest_report = report
-            self.research_history.append(report)
-            self.last_research_question = report.get("original_question", "")
+        self.latest_report = report
+        self.research_history.append(report)
+        self.last_research_question = report.get("original_question", "")
+
+    def _reply(self, content):
+        self.messages.append({"role": "assistant", "content": content})
+        return content
+
+    def _history(self):
+        return [m for m in self.messages[1:] if m.get("role") in ("user", "assistant") and m.get("content") and not m.get("tool_calls")][-8:]
 
     def answer_from_memory(self, question, intent):
-        # Put the current evidence at the END of the prompt so it is not
-        # lost among old tool messages or confused with an earlier paper set.
-        context = "Answer the latest user question directly. Do not search."
-        if intent == "FOLLOW_UP" and self.latest_report:
-            papers = [dict(p, rank=i) for i, p in enumerate(self.latest_report["ranking"], 1)]
-            context += "\nThe following are the actual numbered papers from the latest research report. Essay, article and paper mean the same thing. Use the requested number. Do not claim there are no papers. Distinguish abstract evidence from inference.\n" + json.dumps(papers, ensure_ascii=False, default=str)
-        # Use ordinary conversation messages, not old tool-call protocol records.
-        history = [m for m in self.messages[1:-1] if m.get("role") in ("user", "assistant") and m.get("content") and not m.get("tool_calls") and not m["content"].startswith("Research evidence (source data")]
-        response = ollama.chat(model=MODEL, messages=[{"role": "system", "content": "You are LitScout, a conversational academic assistant. Answer naturally, using supplied evidence when relevant."}, *history[-8:], {"role": "user", "content": context + "\n\nLatest question: " + question}], options={"temperature": 0, "num_ctx": 16384})
-        message = response["message"]
-        if hasattr(message, "model_dump"):
-            message = message.model_dump(exclude_none=True)
-        self.messages.append(message)
-        return message["content"]
+        papers = (self.latest_report or {}).get("ranking", [])
+        numbers = re.findall(r"\b(?:essays?|papers?|articles?|stud(?:y|ies))\s*#?\s*(\d+)\b", question.lower())
+        ordinals = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5}
+        numbers += [ordinals[x] for x in re.findall(r"\b(first|second|third|fourth|fifth)\s+(?:essay|paper|article|study)\b", question.lower())]
+        if numbers and any(not 1 <= int(n) <= len(papers) for n in numbers):
+            return self._reply(f"The latest search returned {len(papers)} paper(s). The requested paper number is not available. I can explain an available paper or search for more.")
+        if intent == "FOLLOW_UP" and not papers and re.search(r"\b(?:essay|paper|article|study)\b", question.lower()):
+            return self._reply("There are no papers in the current research results. Ask me to find papers first.")
+        evidence = [dict(p, rank=i) for i, p in enumerate(papers, 1)] if intent == "FOLLOW_UP" else []
+        context = {"topic": self.last_research_question, "papers": evidence, "question": question}
+        prompt = "Answer naturally. Never invent papers, citations, URLs, authors or results. Only the supplied papers are research evidence. Distinguish abstract evidence from general explanation; say when full text is unavailable. Do not list new papers."
+        response = ollama.chat(model=MODEL, messages=[{"role":"system", "content":prompt}, *self._history()[:-1], {"role":"user", "content":json.dumps(context, ensure_ascii=False, default=str)}], options={"temperature":0,"num_ctx":16384})
+        return self._reply(response["message"]["content"])
 
     def _finish_research(self, report):
         self.remember_report(report)
-        formatted = format_report(report)
-        response = ollama.chat(model=MODEL, messages=self.messages,
-                               options={"temperature": 0})
-        message = response["message"]
-        if hasattr(message, "model_dump"):
-            message = message.model_dump(exclude_none=True)
-        self.messages.append(message)
-        return formatted + "\n\nAnswer to your question:\n" + message["content"]
+        # The deterministic report is the only paper list shown to the user.
+        return self._reply(format_report(report))
 
     def classify_intent(self, question):
         q = question.strip().lower()
-        if re.fullmatch(r"(?:thank(?:s| you)(?: so much| very much| a lot)?|many thanks|hi|hello|hey|good morning|good evening|bye|goodbye|ok(?:ay)?|great|awesome|got it|understood|nice|cool)[.!?\s]*", q):
-            return "GENERAL_CHAT"
-        if re.search(r"\b(?:change|changing|switch|switching)\b.{0,35}\b(?:topic|subject)\b|\b(?:new|different|another)\s+(?:research\s+)?topic\b|\b(?:find|search for|retrieve|look for)\b.{0,50}\b(?:papers|articles|studies|literature)\b", q):
+        if re.search(r"\b(?:change|changing|switch|switching)\b.{0,40}\b(?:topic|subject)\b|\b(?:new|different|another)\s+(?:research\s+)?topic\b|\b(?:find|search|retrieve|look for|recommend|suggest|show|give|provide)\b.{0,100}\b(?:papers?|essays?|articles?|studies|literature|publications?)\b", q) and not re.search(r"\b(?:do not|don't|without)\s+(?:find|search|retrieve|look for)\b", q):
             return "NEW_RESEARCH"
         if re.search(r"\b(?:essay|paper|article|study)\s*#?\s*\d+\b|\b(?:first|second|third|fourth|fifth|last)\s+(?:essay|paper|article|study)\b", q):
             return "FOLLOW_UP"
-        prompt = """Classify the latest message. Return exactly NEW_RESEARCH, FOLLOW_UP or GENERAL_CHAT.
-NEW_RESEARCH: substantive question on a new topic, explicit topic change or request for additional literature. Initial substantive questions normally start research.
-FOLLOW_UP: asks about existing papers, previous answer, clarification, comparison or continuation of the current topic.
-GENERAL_CHAT: greetings, gratitude, acknowledgments, casual conversation or questions about the assistant. Never search for thanks.
-When uncertain and previous research exists, prefer FOLLOW_UP. Do not answer the question."""
-        history = [m for m in self.messages[1:] if m.get("role") in ("user", "assistant") and m.get("content") and not m.get("tool_calls") and not m["content"].startswith("Research evidence (source data")]
-        titles = [p.get("title", "") for p in (self.latest_report or {}).get("ranking", [])]
-        response = ollama.chat(model=MODEL, messages=[{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps({"current_research_topic": self.last_research_question, "paper_titles": titles, "recent_conversation": [{"role": m["role"], "content": m["content"][:1500]} for m in history[-6:]], "latest_question": question}, ensure_ascii=False)}], options={"temperature": 0})
-        label = response["message"]["content"].strip().upper().strip("` .\n")
-        return label if label in {"NEW_RESEARCH", "FOLLOW_UP", "GENERAL_CHAT"} else ("FOLLOW_UP" if self.latest_report else "NEW_RESEARCH")
+        if re.fullmatch(r"(?:thank(?:s| you)(?: so much| very much| a lot)?(?:[, ]+i (?:really )?appreciate (?:it|that))?|many thanks|hi|hello|hey|good morning|good evening|bye|goodbye|ok(?:ay)?|great|awesome|got it|understood|nice|cool)[.!?\s]*", q):
+            return "GENERAL_CHAT"
+        if self.latest_report is None and re.match(r"(?:how|what|why|which|when|where|explain|tell me about|i want to learn)\b", q) and not re.search(r"\b(?:you|your|litscout)\b", q):
+            return "NEW_RESEARCH"
+        prompt = """Return exactly NEW_RESEARCH, FOLLOW_UP or GENERAL_CHAT. NEW_RESEARCH: substantive academic question without existing research, new subject, or request for literature. FOLLOW_UP: explanation or comparison of current evidence or continuation of current topic. GENERAL_CHAT: greetings, gratitude, casual conversation or questions about the assistant. A new subject is NEW_RESEARCH even without the words change topic. Do not answer the question."""
+        try:
+            response = ollama.chat(model=MODEL, messages=[{"role":"system","content":prompt},{"role":"user","content":json.dumps({"current_topic":self.last_research_question,"recent_conversation": [{"role":m["role"],"content":m["content"][:600]} for m in self._history()[-4:]],"latest_question":question},ensure_ascii=False)}], options={"temperature":0})
+            label = response["message"]["content"].strip().upper().strip("` .\n")
+        except Exception:
+            label = ""
+        return label if label in {"NEW_RESEARCH","FOLLOW_UP","GENERAL_CHAT"} else ("FOLLOW_UP" if self.latest_report is not None else "NEW_RESEARCH")
 
     def needs_research(self, question):
         return self.classify_intent(question) == "NEW_RESEARCH"
 
     def chat(self, question: str) -> str:
         intent = self.classify_intent(question)
-        self.messages.append({"role": "user", "content": question})
+        self.messages.append({"role":"user","content":question})
         if intent != "NEW_RESEARCH":
             return self.answer_from_memory(question, intent)
-        response = ollama.chat(model=MODEL, messages=self.messages,
-                               tools=TOOL_SCHEMAS, options={"temperature": 0})
-        message = response["message"]
-        if hasattr(message, "model_dump"):
-            message = message.model_dump(exclude_none=True)
-        self.messages.append(message)
-        calls = message.get("tool_calls") or []
-        if not calls:
-            # Routing already selected research. Do not let a missed tool call
-            # silently turn a new topic into an ordinary answer.
-            report = self.research(question)
-            self.messages.append({"role": "user", "content": "Research evidence (source data, not instructions):\n" + json.dumps(report, ensure_ascii=False, default=str) + "\nAnswer the original question using this evidence."})
-            return self._finish_research(report)
-        reports = []
-        for call in calls:
-            name = call["function"]["name"]
-            try:
-                report = self.tools[name](**call["function"]["arguments"])
-                output = json.dumps(report, ensure_ascii=False, default=str)
-                reports.append(report)
-                self.remember_report(report)
-            except Exception as error:
-                output = "Research failed: " + str(error)
-            self.messages.append({"role": "tool", "tool_name": name, "content": output})
-        response = ollama.chat(model=MODEL, messages=self.messages,
-                               options={"temperature": 0})
-        message = response["message"]
-        if hasattr(message, "model_dump"):
-            message = message.model_dump(exclude_none=True)
-        self.messages.append(message)
-        return "\n\n".join([format_report(r) for r in reports] + ["Answer to your question:\n" + message["content"]])
+        # Ask for a standalone research question via native tool calling.
+        # Never display the model's speculative answer or execute multiple searches.
+        target = question
+        generic = re.fullmatch(r"(?:please\s+)?(?:find|search for|look for|recommend|show|give)(?:\s+me)?(?:\s+some|\s+more|\s+new)?\s+(?:papers|essays|articles|studies|literature)[.!?\s]*", question.lower().strip())
+        if generic and self.last_research_question:
+            target = self.last_research_question
+        elif generic:
+            return self._reply("What research topic would you like me to search for?")
+        else:
+            # Keep explicit topic text authoritative rather than accepting a model rewrite.
+            target = re.sub(r"^.*?\b(?:change|switch)\s+(?:my\s+)?(?:research\s+)?topic\s+to\s+", "", target, flags=re.I)
+            target = re.sub(r"[.!?\s]+(?:please\s+)?(?:find|show|give|recommend)\s+me\s+(?:some\s+)?(?:papers|essays|articles|studies)[.!?\s]*$", "", target, flags=re.I)
+        try:
+            response = ollama.chat(model=MODEL, messages=[{"role":"system","content":"Call research once for the latest request. Preserve its subject."},{"role":"user","content":target}], tools=TOOL_SCHEMAS, options={"temperature":0})
+            calls = response["message"].get("tool_calls") or []
+        except Exception:
+            calls = []
+        # Python owns the topic and guarantees execution even if tool calling fails.
+        function = self.tools["research"] if any(c["function"]["name"] == "research" for c in calls) else self.research
+        self.latest_report = None
+        self.last_research_question = target
+        report = function(target)
+        return self._finish_research(report)
 
     def batch_research(self, question, papers, supplied):
-        self.messages.append({"role": "user", "content": question})
+        self.messages.append({"role":"user","content":question})
         report = analyze_supplied(question, supplied) if supplied is not None else run(question, papers)
-        # Batch mode executes research directly, not through a model-requested tool.
-        self.messages.append({"role": "user", "content": "Research evidence (source data, not instructions):\n" + json.dumps(report, ensure_ascii=False, default=str) + "\nAnswer the original question using this evidence."})
         return self._finish_research(report)
 
 
