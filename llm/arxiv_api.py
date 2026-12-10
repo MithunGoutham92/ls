@@ -385,7 +385,7 @@ def fetch_paper(arxiv_id):
     return entry_to_paper(entries[0])
 
 
-def run_search(search_query, max_results):
+def run_search(search_query, max_results, start=0):
     """Sends a finished search to arXiv and returns the papers it finds, best match first.
 
     This is a helper for search_arxiv and title_search, which only differ in the
@@ -394,7 +394,7 @@ def run_search(search_query, max_results):
     """
     entries = ask_arxiv({
         "search_query": search_query,
-        "start": 0,                   # begin with the first result
+        "start": start,
         "max_results": min(max_results, MAX_PER_REQUEST),
         "sortBy": "relevance",        # best match first
     })
@@ -419,7 +419,7 @@ COMMON_WORDS = {
 }
 
 
-def search_arxiv(query, max_results=10):
+def search_arxiv(query, max_results=10, start=0):
     """Searches arXiv for papers that contain all of the given keywords.
 
     This is how the program finds papers of its own, when the recommended ones don't
@@ -465,7 +465,7 @@ def search_arxiv(query, max_results=10):
         # needs to match one part.
         search_query = " OR ".join("(" + group + ")" for group in groups)
 
-    return run_search(search_query, max_results)
+    return run_search(search_query, max_results, start=start)
 
 
 def simplify(text):
@@ -503,7 +503,7 @@ def title_search(words, max_results):
     """
     # "ti:" tells arXiv to look in titles only. "AND" means the title must have every word.
     search_query = " AND ".join("ti:" + word for word in words)
-    return run_search(search_query, max_results)
+    return run_search(search_query, max_results, start=start)
 
 
 def search_by_title(title, max_results=5):
@@ -554,8 +554,15 @@ def find_papers(
     queries,
     exclude_ids,
     max_per_query=5,
-    max_total=5
+    max_total=5,
+    *,
+    page_offsets=None,
 ):
+    """Find unique papers and optionally track the next page for each query.
+
+    A short page marks a query as exhausted with a None offset. A failed
+    request leaves its offset unchanged so a later request can retry it.
+    """
     results = []
     problem = None
     consecutive_failures = 0
@@ -568,9 +575,17 @@ def find_papers(
         )
 
         try:
-            found = search_arxiv(query, max_per_query)
+            if page_offsets is None:
+                found = search_arxiv(query, max_per_query)
+            else:
+                offset = page_offsets.get(query, 0)
+                if offset is None:
+                    continue
+                page_size = min(max_per_query, MAX_PER_REQUEST)
+                found = search_arxiv(query, page_size, start=offset)
+                page_offsets[query] = offset + page_size if len(found) == page_size else None
 
-            results.append(found)
+            results.append((query, found))
             consecutive_failures = 0
 
             print(
@@ -615,7 +630,7 @@ def find_papers(
 
     for position in range(max_per_query):
 
-        for result in results:
+        for query, result in results:
 
             if len(papers) >= max_total:
                 return papers
@@ -630,6 +645,8 @@ def find_papers(
 
             seen.add(paper["arxiv_id"])
             paper["source"] = "search"
+            if page_offsets is not None:
+                paper["search_query"] = query
             papers.append(paper)
 
     return papers

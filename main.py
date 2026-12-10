@@ -1,3 +1,4 @@
+from collections import Counter
 import argparse
 import inspect
 import json
@@ -18,12 +19,10 @@ import llm.verifier as verifier_module
 AUDIENCE = "a new student in a research lab"
 TOP_N = 5
 MIN_RELEVANCE = 50
-MAX_SEARCH_ROUNDS = 3
+MAX_SEARCH_ROUNDS = 4
 MAX_PER_QUERY = 8
-DEEP_SEARCH_PER_QUERY = 16
-FIRST_ROUND_TOTAL = 24
-EXTRA_ROUND_TOTAL = 16
-MAX_CANDIDATES_TOTAL = 56
+MAX_FOLLOW_UP_QUERIES = 3
+MAX_CANDIDATES_TOTAL = 88
 
 
 def progress(message, started=None):
@@ -32,19 +31,34 @@ def progress(message, started=None):
     print(f"[LitScout] {message}", flush=True)
 
 
-# Broaden the original keywords if the first search does not find five fitting papers.
-def broaden_queries(queries, round_number):
-    if round_number != 1:
-        # The last round revisits the focused queries at a greater result depth.
-        return list(queries)
+def _follow_up_queries(question, tried, page_offsets, accepted, rejection_reasons, warnings):
+    # Reserve a spot for a query that has already found relevant papers.
+    productive = [query for query in tried if accepted[query] and page_offsets.get(query)]
+    productive.sort(key=lambda query: -accepted[query])
+    queries = productive[:1]
+    try:
+        alternatives = build_queries(
+            question, earlier_queries=tried, rejection_reasons=rejection_reasons
+        )
+    except ValueError as error:
+        warnings.append(f"Follow-up keyword generation failed ({error}).")
+        alternatives = [" ".join(query.split()[:-1]) for query in tried if len(query.split()) > 2]
 
-    result = []
-    for query in queries:
-        words = query.split()
-        shorter = " ".join(words[:-1]) if len(words) > 2 else query
-        if shorter and shorter not in result:
-            result.append(shorter)
-    return result or list(queries)
+    tried_keys = {tuple(sorted(query.split())) for query in tried}
+    for query in alternatives:
+        key = tuple(sorted(query.split()))
+        if key not in tried_keys:
+            queries.append(query)
+            tried_keys.add(key)
+        if len(queries) == MAX_FOLLOW_UP_QUERIES:
+            return queries
+
+    # If no new wording is available, try another page of a non-exhausted search.
+    queries.extend(
+        query for query in tried
+        if page_offsets.get(query) and query not in queries
+    )
+    return queries[:MAX_FOLLOW_UP_QUERIES]
 
 
 def _safe_text(value):
@@ -286,29 +300,21 @@ def run(question, user_entries=None):
     # 4) Search arXiv for additional papers.
     progress("Step 4/8: searching arXiv...", started)
 
-    current_queries = queries
-
-    if not current_queries:
-        current_queries = [fallback_query(clarified)]
+    current_queries = queries or [fallback_query(clarified)]
+    tried = []
+    page_offsets = {}
+    accepted = Counter()
+    rejection_reasons = []
 
     for round_index in range(MAX_SEARCH_ROUNDS):
-
-        if len(fitting_papers) >= TOP_N:
+        remaining_capacity = MAX_CANDIDATES_TOTAL - len(searched_ids)
+        if len(fitting_papers) >= TOP_N or not current_queries or remaining_capacity <= 0:
             break
 
-        remaining_capacity = (
-            MAX_CANDIDATES_TOTAL - len(searched_ids)
-        )
-
-        if remaining_capacity <= 0:
-            break
-
-        if round_index == 0:
-            round_limit = FIRST_ROUND_TOTAL
-        else:
-            round_limit = EXTRA_ROUND_TOTAL
-
-        round_limit = min(round_limit, remaining_capacity)
+        round_limit = min(len(current_queries) * MAX_PER_QUERY, remaining_capacity)
+        for query in current_queries:
+            if query not in tried:
+                tried.append(query)
 
         progress(
             f"Search round {round_index + 1}/{MAX_SEARCH_ROUNDS}",
@@ -322,8 +328,9 @@ def run(question, user_entries=None):
             found = find_papers(
                 current_queries,
                 exclude_ids=seen_ids | searched_ids,
-                max_per_query=DEEP_SEARCH_PER_QUERY if round_index == 2 else MAX_PER_QUERY,
-                max_total=round_limit
+                max_per_query=MAX_PER_QUERY,
+                max_total=round_limit,
+                page_offsets=page_offsets,
             )
 
             progress("arXiv API call completed.", started)
@@ -380,9 +387,11 @@ def run(question, user_entries=None):
                     _grade_papers(clarified, [selected], warnings)
                     grade = selected["grade"]
                     if grade is not None and grade < MIN_RELEVANCE:
+                        rejection_reasons.append(selected["reason"])
                         progress(f"Excluded {identifier}: relevance grade {grade}/100.", started)
                         continue
                     fitting_papers.append(selected)
+                    accepted[paper.get("search_query")] += 1
 
                     progress(
                         f"Included {identifier}. "
@@ -391,6 +400,7 @@ def run(question, user_entries=None):
                     )
 
                 else:
+                    rejection_reasons.append(paper["screening"]["reason"])
                     progress(f"Excluded {identifier}.", started)
 
                 if len(fitting_papers) >= TOP_N:
@@ -399,17 +409,12 @@ def run(question, user_entries=None):
         if len(fitting_papers) >= TOP_N:
             break
 
-        if round_index + 1 < MAX_SEARCH_ROUNDS:
-            current_queries = broaden_queries(
-                queries,
-                round_index + 1
+        if round_index + 1 < MAX_SEARCH_ROUNDS and len(searched_ids) < MAX_CANDIDATES_TOTAL:
+            progress("Planning follow-up queries and result pages.", started)
+            feedback = list(dict.fromkeys(rejection_reasons))[-4:]
+            current_queries = _follow_up_queries(
+                original_question, tried, page_offsets, accepted, feedback, warnings
             )
-
-            if not current_queries:
-                current_queries = [fallback_query(clarified)]
-
-            action = "Broadening search queries." if round_index == 0 else "Searching deeper in the focused queries."
-            progress(action, started)
 
     progress(
         f"Search completed. Found {len(fitting_papers)} relevant papers.",

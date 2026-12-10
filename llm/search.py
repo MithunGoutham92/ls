@@ -132,16 +132,25 @@ def _parse_query_response(raw_text):
     )
 
 
-def build_queries(question):
-    """Return 3 to 5 validated queries, retrying invalid model output.
+def build_queries(question, *, earlier_queries=(), rejection_reasons=()):
+    """Return validated initial queries or generate alternatives for a shortfall.
 
-    Raises ValueError after MAX_ATTEMPTS failed attempts. The caller can then
-    use fallback_query(question).
+    Raises ValueError after MAX_ATTEMPTS failed attempts.
     """
     if not isinstance(question, str) or not question.strip():
         raise ValueError("question must be a non-empty string.")
 
     prompt = _build_prompt(question.strip())
+    earlier_keys = {tuple(sorted(query.split())) for query in earlier_queries}
+    if earlier_queries:
+        prompt += (
+            "\nThis is a follow-up search. Use new queries that preserve the exact research "
+            "subject and task. Try standard academic terminology, relevant methods, or fewer "
+            "secondary constraints. Do not repeat or just reorder any prior query. "
+            "Use screening feedback to avoid adjacent topics."
+            f"\nQueries already tried: {json.dumps(list(earlier_queries))}"
+            f"\nExamples of why earlier papers did not fit: {json.dumps(list(rejection_reasons))}"
+        )
     last_error = None
 
     for attempt in range(MAX_ATTEMPTS):
@@ -153,7 +162,11 @@ def build_queries(question):
                 options={"temperature": 0},
             )
             queries = _parse_query_response(_get_response_text(response))
-            return _validate_queries(queries)
+            validated = _validate_queries(queries)
+            fresh = [query for query in validated if tuple(sorted(query.split())) not in earlier_keys]
+            if fresh:
+                return fresh
+            raise ValueError("The follow-up repeated the previous search queries.")
         except Exception as error:
             last_error = error
             if attempt < MAX_ATTEMPTS - 1:
