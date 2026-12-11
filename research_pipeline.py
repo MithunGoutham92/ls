@@ -17,7 +17,7 @@ import llm.verifier as verifier_module
 # Pipeline settings: keep at most five final papers and cap API candidates to control runtime.
 AUDIENCE = "a new student in a research lab"
 TOP_N = 5
-MIN_RELEVANCE = 50
+MIN_RELEVANCE = 10
 MAX_SEARCH_ROUNDS = 5
 MAX_PER_QUERY = 12
 DEEP_SEARCH_PER_QUERY = 30

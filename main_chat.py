@@ -95,6 +95,9 @@ Output: GENERAL_CHAT
 Input: "Compare paper 1 and paper 2."
 Output: FOLLOW_UP
 
+Input: "I want to change research topic to robotics"
+Output: NEW_RESEARCH
+
 Return only the category name.
 Do not explain your classification.
 
