@@ -15,7 +15,8 @@ DIMENSIONS = {
 }
 
 _COMPARE_START = re.compile(
-    r"^(?:please\s+|(?:can|could|would) you\s+)?(?:compare\b|"
+    r"^(?:(?:good job|great|okay|ok|thanks|thank you)[,.!]+\s*)?"
+    r"(?:now\s+)?(?:please\s+|(?:can|could|would) you\s+)?(?:compare\b|"
     r"(?:what(?:'s| is| are)\s+)?(?:the\s+)?differences?\s+between\b)",
     re.IGNORECASE,
 )
@@ -38,7 +39,7 @@ def is_comparison_request(question):
         or bool(re.match(r"#?\d", selection))
         or bool(re.fullmatch(
             r"(?:(?:the|these|those|our|your|both|all)\s+)*(?:recommended\s+)?"
-            r"(?:papers?|articles?|studies)(?:\s+#?\d.*)?",
+            r"(?:papers?|essays?|articles?|studies)(?:\s+#?\d.*)?",
             selection, flags=re.IGNORECASE,
         ))
     )
