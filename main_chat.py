@@ -104,9 +104,9 @@ Do not explain your classification.
 """
 
 def load_dependencies():
-    global ollama, run, format_report, _read_requests, TOP_N, AUDIENCE, grade_papers, extract, summarize, explain
+    global ollama, run, format_report, _read_requests, TOP_N, AUDIENCE, grade_papers, extract, summarize, explain, add_topic_overview
     import ollama
-    from research_pipeline import (run, format_report, _read_requests, TOP_N, AUDIENCE, grade_papers, extract, summarize, explain)
+    from research_pipeline import (run, format_report, _read_requests, TOP_N, AUDIENCE, grade_papers, extract, summarize, explain, add_topic_overview)
 
 
 class LitScout:
@@ -280,8 +280,10 @@ def analyze_supplied(question, papers):
             paper.update(explain(paper["paper_text"], AUDIENCE))
         except Exception as error:
             warnings.append(f"Paper {index}: explanation failed ({error})")
+    topic_overview = add_topic_overview(question, ranked, warnings)
     return {"original_question": question, "clarified_question": question,
-            "is_clear": True, "ranking": ranked, "warnings": warnings}
+            "is_clear": True, "ranking": ranked, "warnings": warnings,
+            "topic_overview": topic_overview}
 
 
 def main():

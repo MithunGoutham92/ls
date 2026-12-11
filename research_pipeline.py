@@ -11,6 +11,7 @@ from llm.rank import grade_papers
 from llm.screener import screen
 from llm.search import build_queries, fallback_query
 from llm.summarizer import summarize
+from llm.topic_explainer import explain_topic
 import llm.verifier as verifier_module
 
 
@@ -24,6 +25,8 @@ DEEP_SEARCH_PER_QUERY = 30
 FIRST_ROUND_TOTAL = 30
 EXTRA_ROUND_TOTAL = 24
 MAX_CANDIDATES_TOTAL = 126
+# Adds a cited overview across the top papers. Set to False to turn it off.
+ENABLE_TOPIC_OVERVIEW = True
 
 
 def progress(message, started=None):
@@ -314,6 +317,21 @@ def _rank_papers(papers):
     ))
 
 
+def add_topic_overview(question, papers, warnings, started=None):
+    """Return a cited overview across the papers, or None. Never stops the pipeline."""
+    if not ENABLE_TOPIC_OVERVIEW or len(papers) < 2:
+        return None
+    progress("Writing topic overview (waiting for Ollama)...", started)
+    try:
+        overview = explain_topic(question, papers, AUDIENCE)
+    except Exception as error:
+        warnings.append(f"Topic overview failed ({error}).")
+        return None
+    if overview is None:
+        warnings.append("Topic overview skipped: no claim could be verified against the abstracts.")
+    return overview
+
+
 def run(question, user_entries=None):
     if not isinstance(question, str) or not question.strip():
         raise ValueError("Please enter a non-empty research question.")
@@ -596,6 +614,9 @@ def run(question, user_entries=None):
             paper["explanation"] = paper["quote"] = ""
             warnings.append(f"Explanation failed for {identifier} ({error}).")
 
+    # 7b) Optional: one overview across the top papers, citing their abstract sentences.
+    topic_overview = add_topic_overview(original_question, top_papers, warnings, started)
+
     ranks = {_paper_id(paper): paper.get("rank") for paper in ranking}
     for check in citation_checks:
         paper = check.get("paper")
@@ -610,7 +631,7 @@ def run(question, user_entries=None):
     return {"original_question": original_question, "clarified_question": clarified,
             "is_clear": clarification.get("is_clear", False), "note": clarification.get("note", ""),
             "queries": used_queries, "citation_checks": citation_checks,
-            "ranking": top_papers, "warnings": warnings}
+            "ranking": top_papers, "warnings": warnings, "topic_overview": topic_overview}
 
 
 def format_report(report):
@@ -658,6 +679,11 @@ def format_report(report):
             lines.append(f'From the abstract: "{paper["quote"]}"')
         if paper.get("explanation"):
             lines.append("In plain English: " + str(paper["explanation"]))
+
+    overview = report.get("topic_overview")
+    if overview:
+        lines.extend(["", "OVERVIEW ACROSS THESE PAPERS", overview["text"], "Abstract evidence:"])
+        lines.extend(f'- [{reference}] "{quote}"' for reference, quote in overview["evidence"].items())
 
     if report.get("warnings"):
         lines.extend(["", "Warnings:"])
