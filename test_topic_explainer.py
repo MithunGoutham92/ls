@@ -30,13 +30,16 @@ def reply(payload):
 
 
 class FakeOllama:
-    """Answers the claims call, then the support check, recording every prompt and option."""
+    """Answers the claims call, the question-terms check and the support check,
+    recording every prompt and option."""
 
-    def __init__(self, claims, verdicts=None):
-        self.claims, self.verdicts, self.calls = claims, verdicts, []
+    def __init__(self, claims, verdicts=None, discusses=True):
+        self.claims, self.verdicts, self.discusses, self.calls = claims, verdicts, discusses, []
 
     def __call__(self, *, model, prompt, format, options):
         self.calls.append({"prompt": prompt, "options": options})
+        if "discusses" in format["properties"]:
+            return reply({"discusses": self.discusses})
         if "supported" in format["properties"]:
             self.checks = getattr(self, "checks", 0) + 1
             verdicts = self.verdicts or []
@@ -44,9 +47,16 @@ class FakeOllama:
         return reply({"claims": self.claims})
 
 
-def run_topic(fake, papers=PAPERS):
+def run_topic(fake, papers=PAPERS, question="How does chunking affect RAG?"):
     with patch.object(topic_explainer.ollama, "generate", side_effect=fake):
-        return explain_topic("How does chunking affect RAG?", papers, "a new student")
+        return explain_topic(question, papers, "a new student")
+
+
+# Modeled on a real run: the claim takes "data", "chunking" and "improves" from the
+# question, but its cited sentence (#1 S1 below) mentions none of them.
+DRIFT_QUESTION = "Find papers on how data chunking improves RAG performance"
+DRIFT_CLAIM = {"text": "Data chunking can improve how documents are split for generation.",
+               "citations": ["#1 S1"]}
 
 
 class TopicExplainerTests(unittest.TestCase):
@@ -93,6 +103,30 @@ class TopicExplainerTests(unittest.TestCase):
         for call in first.calls:
             self.assertEqual((call["options"]["temperature"], call["options"]["seed"]), (0, 42))
         self.assertLess(first.calls[0]["prompt"].index("#1 S1"), first.calls[0]["prompt"].index("#2 S1"))
+
+    def test_flagged_claim_is_dropped_when_model_says_not_discussed(self):
+        fake = FakeOllama([DRIFT_CLAIM, GOOD_CLAIMS[0]], discusses=False)
+        overview = run_topic(fake, question=DRIFT_QUESTION)
+        self.assertEqual(overview["claims"], [GOOD_CLAIMS[0]])
+        asked = [c["prompt"] for c in fake.calls if "discuss all of these" in c["prompt"]]
+        self.assertEqual(len(asked), 1)  # only the flagged claim gets the extra question
+        self.assertIn("discuss all of these: data, chunking, improves?", asked[0])
+
+    def test_flagged_claim_is_kept_when_model_says_discussed(self):
+        # Different words with the same meaning must not cost a good claim.
+        overview = run_topic(FakeOllama([DRIFT_CLAIM], discusses=True), question=DRIFT_QUESTION)
+        self.assertEqual(overview["claims"], [DRIFT_CLAIM])
+
+    def test_claims_that_cite_question_words_get_no_extra_call(self):
+        fake = FakeOllama(GOOD_CLAIMS, discusses=False)
+        self.assertEqual(run_topic(fake)["claims"], GOOD_CLAIMS)
+        self.assertFalse(any("discuss all of these" in c["prompt"] for c in fake.calls))
+
+    def test_request_words_in_the_question_are_not_flagged(self):
+        claim = {"text": "Find that semantic chunking improves retrieval recall.", "citations": ["#1 S3"]}
+        sources = {"#1 S3": "Semantic chunking improves retrieval recall by 9%."}
+        self.assertEqual(topic_explainer._missing_question_terms(
+            claim, "Find papers on semantic chunking", sources), [])
 
     def test_needs_two_papers_and_survives_ollama_errors(self):
         with patch.object(topic_explainer.ollama, "generate") as generate:

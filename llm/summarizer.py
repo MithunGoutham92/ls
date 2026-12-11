@@ -140,8 +140,11 @@ def summarize(paper_text):
     last_error = None
 
     for attempt in range(3):
+        # temperature 0 and a fixed seed give the same summary on every run. The seed
+        # changes per attempt so that a retry does not repeat the same rejected answer.
         output = ollama.generate(model="llama3.2", prompt=prompt, format="json",
-                                    options={"num_predict": 500})
+                                    options={"num_predict": 500, "temperature": 0,
+                                             "seed": 42 + attempt})
         try:
             result = read_json(output["response"]).get("points")
             check_points(result, paper_text)
