@@ -36,14 +36,127 @@ def alternative_queries(question, used_queries, rejected_titles, warnings):
     """Ask the local model for new domain-specific search terms."""
     try:
         import ollama
-        prompt = """Generate 3 to 5 new arXiv keyword queries for the research question.
-Use synonyms, established technical terminology and relevant subtopics.
-Keep the original scientific domain. Avoid repeating previous queries.
-Do not remove essential concepts just to broaden the search.
-Examples:
-Heart attack prevention -> myocardial infarction prevention; coronary disease risk factors; primary cardiovascular prevention.
-Hamiltonian mechanics -> canonical transformations; Hamilton equations dynamics; symplectic integration.
-Return a JSON object with a queries array of short keyword strings only."""
+        prompt = """
+        Your task is to generate alternative academic search
+        queries for the original research question.
+
+        Before generating queries, identify:
+
+        1. Research subject: What is being studied?
+        2. Research objective: What does the user want to know?
+        3. Research constraints: What limitations did the user
+        explicitly specify?
+
+        MANDATORY RULES:
+
+        - Preserve both the research subject and objective
+        in every search query.
+        - Broaden the search vocabulary, not the research scope.
+        - Use synonyms, alternative terminology, subtopics,
+        and relevant methods.
+        - Do not introduce unrelated research objectives.
+        - Do not introduce artificial intelligence, machine
+        learning, or other technologies unless they directly
+        contribute to the original research objective.
+        - Do not change the research question merely because
+        previous searches returned insufficient results.
+        - Previous search queries may contain mistakes.
+        Always prioritize the original research question.
+        - Do not repeat previous queries or their near duplicates.
+        - Generate 3-5 distinct and relevant search queries.
+        - Quality is more important than quantity.
+
+        EXAMPLE 1:
+        Question: What are the treatment options for diabetes?
+
+        Research subject: Diabetes
+        Research objective: Treatment
+
+        Correct queries:
+        - diabetes pharmacological treatment
+        - diabetes lifestyle interventions
+        - insulin therapy effectiveness
+        - diabetes therapeutic interventions
+        - diabetes treatment clinical outcomes
+
+        Incorrect queries:
+        - diabetes diagnosis using artificial intelligence
+        - diabetic retinopathy detection
+        - diabetes risk prediction
+
+        Reason:
+        Diagnosis, detection, and prediction are different
+        research objectives from treatment.
+
+
+        EXAMPLE 2:
+
+        Question: How can heart attacks be prevented?
+
+        Research subject: Heart attacks
+        Research objective: Prevention
+
+        Correct queries:
+        - myocardial infarction primary prevention
+        - cardiovascular risk reduction interventions
+        - coronary heart disease prevention
+        - preventive cardiovascular therapies
+
+        Incorrect queries:
+        - heart attack emergency diagnosis
+        - myocardial infarction surgical treatment
+        - heart disease image classification
+
+        Reason:
+        The user is interested in prevention rather than
+        diagnosis or emergency treatment.
+
+
+        EXAMPLE 3:
+
+        Question: How does Hamiltonian mechanics work?
+
+        Research subject: Hamiltonian mechanics
+        Research objective: Theoretical understanding
+
+        Correct queries:
+        - Hamiltonian mechanics fundamentals
+        - Hamiltonian equations of motion
+        - canonical transformations
+        - Hamiltonian dynamical systems
+
+        Incorrect queries:
+        - economic mechanism design
+        - game theory mechanism optimization
+        - mechanism selection algorithms
+
+        Reason:
+        Similar terminology does not imply the same
+        research subject.
+
+
+        EXAMPLE 4:
+
+        Question: How can data chunking improve RAG performance?
+
+        Research subject: Data chunking in RAG
+        Research objective: Performance improvement
+
+        Correct queries:
+        - semantic chunking retrieval augmented generation
+        - chunk size optimization in RAG
+        - document segmentation retrieval accuracy
+        - chunking strategies for language models
+
+        Incorrect queries:
+        - large language model training
+        - database compression algorithms
+        - general artificial intelligence applications
+
+        Reason:
+        Every query must preserve the specific relationship
+        between chunking and retrieval performance.
+        """
         result = ollama.generate(model="llama3.2", prompt=prompt + "\n" + json.dumps({
             "question": question, "previous_queries": used_queries,
             "rejected_titles": rejected_titles[-8:]}, ensure_ascii=False),

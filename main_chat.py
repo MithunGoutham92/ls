@@ -133,20 +133,43 @@ class LitScout:
     def _history(self):
         return [m for m in self.messages[1:] if m.get("role") in ("user", "assistant") and m.get("content") and not m.get("tool_calls")][-8:]
 
+    @staticmethod
+    def requested_ranks(question):
+        q = question.lower()
+        numbers = re.findall(r"\b(?:essays?|papers?|articles?|stud(?:y|ies))\s*#?\s*(\d+)\b", q)
+        ordinals = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5}
+        numbers += [ordinals[x] for x in re.findall(r"\b(first|second|third|fourth|fifth)\s+(?:essay|paper|article|study)\b", q)]
+        return list(dict.fromkeys(int(n) for n in numbers))
+
     def answer_from_memory(self, question, intent):
         papers = (self.latest_report or {}).get("ranking", [])
-        numbers = re.findall(r"\b(?:essays?|papers?|articles?|stud(?:y|ies))\s*#?\s*(\d+)\b", question.lower())
-        ordinals = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5}
-        numbers += [ordinals[x] for x in re.findall(r"\b(first|second|third|fourth|fifth)\s+(?:essay|paper|article|study)\b", question.lower())]
-        if numbers and any(not 1 <= int(n) <= len(papers) for n in numbers):
-            return self._reply(f"The latest search returned {len(papers)} paper(s). The requested paper number is not available. I can explain an available paper or search for more.")
+        ranks = self.requested_ranks(question)
+        # Use the same rank printed in the report, not a zero-based index.
+        by_rank = {int(p.get("rank", i)): p for i, p in enumerate(papers, 1)}
+        if ranks and any(n not in by_rank for n in ranks):
+            return self._reply(f"The requested paper is unavailable. Available ranks: {', '.join(map(str, sorted(by_rank))) or 'none'}.")
         if intent == "FOLLOW_UP" and not papers and re.search(r"\b(?:essay|paper|article|study)\b", question.lower()):
             return self._reply("There are no papers in the current research results. Ask me to find papers first.")
-        evidence = [dict(p, rank=i) for i, p in enumerate(papers, 1)] if intent == "FOLLOW_UP" else []
-        context = {"topic": self.last_research_question, "papers": evidence, "question": question}
-        prompt = "Answer naturally. Never invent papers, citations, URLs, authors or results. Only the supplied papers are research evidence. Distinguish abstract evidence from general explanation; say when full text is unavailable. Do not list new papers."
-        response = ollama.chat(model=MODEL, messages=[{"role":"system", "content":prompt}, *self._history()[:-1], {"role":"user", "content":json.dumps(context, ensure_ascii=False, default=str)}], options={"temperature":0,"num_ctx":16384})
-        return self._reply(response["message"]["content"])
+        evidence = [dict(by_rank[n], rank=n) for n in ranks] if ranks else [dict(p, rank=n) for n, p in by_rank.items()] if intent == "FOLLOW_UP" else []
+        # Explicit references override older paper discussions. Keep other
+        # follow-ups conversational, with their existing history.
+        history = [] if ranks else self._history()[:-1]
+        context = {"topic": self.last_research_question, "requested_ranks": ranks, "papers": evidence, "question": question}
+        prompt = """You are LitScout. Answer naturally using the supplied abstracts.
+The requested_ranks field is authoritative. Python has already selected the exact papers.
+Never renumber papers or interpret rank as a list index.
+If requested_ranks is [4] and papers contains one item with rank 4, explain Essay 4, not Essay 1 or 3.
+If requested_ranks is [5], explain the supplied rank 5 even when it is the only item.
+Explain in detail using the abstract and extracted information by default. Full text is not required.
+Do not invent papers, citations, URLs, authors or results. Distinguish abstract evidence from interpretation.
+For a single explicitly selected paper, write the explanation body only; Python adds the exact rank and title.
+Do not list new papers."""
+        response = ollama.chat(model=MODEL, messages=[{"role":"system", "content":prompt}, *history, {"role":"user", "content":json.dumps(context, ensure_ascii=False, default=str)}], options={"temperature":0,"num_ctx":16384})
+        content = response["message"]["content"]
+        if len(ranks) == 1:
+            n = ranks[0]
+            content = f"Essay {n}: {by_rank[n].get('title', 'Untitled paper')}\n\n{content}"
+        return self._reply(content)
 
     def compare_recommendations(self, question):
         self.messages.append({"role": "user", "content": question})
@@ -172,6 +195,8 @@ class LitScout:
 
     def classify_intent(self, question):
         q = question.strip().lower()
+        if self.requested_ranks(question) and re.search(r"\b(?:explain|describe|summarize|compare|tell me|show me)\b", q) and not re.search(r"\b(?:find|search|retrieve|new topic|change topic|switch topic)\b", q):
+            return "FOLLOW_UP"
         if re.search(r"\b(?:change|changing|switch|switching)\b.{0,40}\b(?:topic|subject)\b|\b(?:new|different|another)\s+(?:research\s+)?topic\b|\b(?:find|search|retrieve|look for|recommend|suggest|show|give|provide)\b.{0,100}\b(?:papers?|essays?|articles?|studies|literature|publications?)\b", q) and not re.search(r"\b(?:do not|don't|without)\s+(?:find|search|retrieve|look for)\b", q):
             return "NEW_RESEARCH"
         if re.search(r"\b(?:essay|paper|article|study)\s*#?\s*\d+\b|\b(?:first|second|third|fourth|fifth|last)\s+(?:essay|paper|article|study)\b", q):
