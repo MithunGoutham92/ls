@@ -4,6 +4,8 @@ LitScout is a literature-review assistant. A researcher can enter a research que
 
 LitScout runs its LLM calls locally with Ollama and the `llama3.2` model. This keeps model use consistent across teammates and means the model runs on the user's computer. An internet connection is still required to retrieve papers from arXiv and to install/download the model and project dependencies.
 
+Click the image below, or [watch the demo on YouTube](https://www.youtube.com/watch?v=qTRTC9entlE).
+
 [![Watch the demo](https://img.youtube.com/vi/qTRTC9entlE/maxresdefault.jpg)](https://www.youtube.com/watch?v=qTRTC9entlE)
 
 ## Contents
