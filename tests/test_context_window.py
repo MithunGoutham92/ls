@@ -1,6 +1,6 @@
 """Context-window tests, with the model replaced by fixed answers.
 
-Run with: python3 -m unittest -v test_context_window
+Run from the project folder with: python3 -m unittest -v tests.test_context_window
 """
 
 import unittest

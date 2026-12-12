@@ -1,6 +1,6 @@
 """Tool-call tests, with the model and the search replaced by fixed answers.
 
-Run with: python3 -m unittest -v test_tool_call
+Run from the project folder with: python3 -m unittest -v tests.test_tool_call
 """
 
 import unittest

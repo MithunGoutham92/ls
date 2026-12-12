@@ -1,7 +1,7 @@
 """Tests for how the terminal conversation routes one message (LitScout.classify_intent).
 
 No test needs Ollama or arXiv: the model's answers are fixed in each test.
-Run with: python3 -m unittest -v test_routing
+Run from the project folder with: python3 -m unittest -v tests.test_routing
 """
 
 import json
@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 from main_chat import ABOUT_LITSCOUT_PROMPT, SAME_TOPIC_PROMPT, SUBJECT_PROMPT, LitScout
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# The project folder, one level above this tests folder. test2.json and TEST3.json are there.
+PROJECT_FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPOKEN = "umm so like, how do self-driving cars, you know, see the road when it snows?"
 TOPIC = "how do quantum computers deal with errors?"
 
@@ -37,7 +38,7 @@ def sample_questions():
     """The questions of test2.json and TEST3.json, when the files are there."""
     questions = []
     for name in ("test2.json", "TEST3.json"):
-        path = os.path.join(HERE, name)
+        path = os.path.join(PROJECT_FOLDER, name)
         if os.path.exists(path):
             with open(path, encoding="utf-8") as file:
                 questions += [case["question"] for case in json.load(file)]
@@ -75,7 +76,7 @@ class BeforeTheFirstSearchTests(RoutingTestCase):
     def test_every_sample_question_starts_a_search_without_the_model(self):
         questions = sample_questions()
         if not questions:
-            self.skipTest("test2.json and TEST3.json are not here")
+            self.skipTest("test2.json and TEST3.json are not in the project folder")
         self.assert_routes(self.agent, "NEW_RESEARCH", questions)
 
     def test_topics_statements_and_requests_start_a_search(self):

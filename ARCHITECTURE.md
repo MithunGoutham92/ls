@@ -2,8 +2,8 @@
 
 This file describes how LitScout is built today: what each feature does, how a request moves through the program, what every file and function is for, and how the current code measures up against the Phase 3 rubric.
 
-- **Code described:** branch `phase3-paper-comparison`, commit `6b19388`, plus changes made later on December 11, 2026, that were not committed when this was written: `web_app.py` (the tool call, the one-paper lookup, the answers from the papers, and the context window on the web page: sections 5.4 and 12), one line of `llm/arxiv_api.py` (problem 4), the second version of the routing in `main_chat.py` (section 5.2), three test files (`test_tool_call.py`, `test_context_window.py`, `test_routing.py`), and the README's new guide with its two example files in `examples/`.
-- **Commit `6b19388` is not complete on its own.** It has `main_chat.py` only. That file needs the uncommitted line in `llm/arxiv_api.py`: without it, a first message that reads like a title ends with "Error: name 'start' is not defined". It also holds the first version of the routing fix; the working files hold the second (section 9.9, problems 2 and 10).
+- **Code described:** branch `phase3-paper-comparison`, commit `809ad33`, plus one change that was not committed when this was written: the five test files moved into the `tests/` folder (sections 3 and 8).
+- **Use commit `809ad33` or a later one.** Commit `6b19388`, just before it, is not complete on its own. It has `main_chat.py` without the line in `llm/arxiv_api.py` that the file needs, so a first message that reads like a title ends with "Error: name 'start' is not defined". It also holds the first version of the routing fix; `809ad33` has the second (section 9.9, problems 2 and 10).
 - **Checked on:** December 11, 2026, by reading every file and by running the program with `llama3.2`. Section 10 lists exactly what was run. The rubric analysis in section 9 was measured at commit `10c3b3b`; the note at its top says what has changed since.
 - **Words used here:** "the model" means `llama3.2` running in Ollama. "Terminal" means the command line. "Was seen" means it happened in a run on that day.
 
@@ -138,11 +138,13 @@ ls-baker/
 │   ├── topic_explainer.py     Overview across the top papers
 │   ├── paper_comparison.py    Side-by-side comparison of 2 or 3 papers
 │   └── utils.py               Shared helpers: files, JSON, sentence splitting
-├── test_paper_comparison.py   10 tests of comparison, with fixed model answers
-├── test_topic_explainer.py    14 tests of the overview, with fixed model answers
-├── test_tool_call.py          24 tests of the tool call and the one-paper lookup, with fixed answers
-├── test_context_window.py     7 tests of the context-window counts and warnings
-├── test_routing.py            41 tests of how the terminal conversation routes a message, with fixed answers
+├── tests/                     The unit tests. Run all of them with: python3 -m unittest
+│   ├── __init__.py                Empty. It lets that command find the tests.
+│   ├── test_paper_comparison.py   10 tests of comparison, with fixed model answers
+│   ├── test_topic_explainer.py    14 tests of the overview, with fixed model answers
+│   ├── test_tool_call.py          24 tests of the tool call and the one-paper lookup, with fixed answers
+│   ├── test_context_window.py     7 tests of the context-window counts and warnings
+│   └── test_routing.py            41 tests of how the terminal conversation routes a message, with fixed answers
 ├── score.py                   Phase 1 scoring script for five of the tools
 ├── data/
 │   ├── cases.json             10 papers used by score.py
@@ -776,11 +778,12 @@ Known problems: 18.
 
 | File | What it is |
 |---|---|
-| `test_paper_comparison.py` | 10 tests of comparison, with the model replaced by fixed answers. `four_row_reuse(markdown)` finds a paper that cites one sentence in all four rows. |
-| `test_topic_explainer.py` | 14 tests: 11 of the overview and 3 of how the pipeline adds it to the report, with the model replaced by fixed answers |
-| `test_tool_call.py` | 24 tests, with the model, the search, and arXiv replaced by fixed answers. Tool call: the model's question is used only when it is a faithful copy, one search runs even when the model makes no call or Ollama fails, a call to an unknown function is not run, and the report and history record the call. One-paper lookup: a DOI, a link, or an exact title is looked up and not searched, the reply has no overview and no comparison hint, a question is never checked as a title, and a lookup that finds nothing keeps the earlier papers. Web chat: what counts as small talk and as a request to search. |
-| `test_context_window.py` | 7 tests of `context_usage`, `context_warning`, and the count that `answer_from_memory` records |
-| `test_routing.py` | 41 tests of `classify_intent`, with the model replaced by fixed answers. Before the first search: every sample question of `test2.json` and `TEST3.json` starts a search with no model call; small talk and a message with no subject do not; a question about LitScout is checked with the model. After a search: each pattern rule, and every branch of the model step, including "no search when the model cannot name a subject" and "no search when the papers already use the subject's words". Also the helper functions, and three runs of `LitScout.chat` from start to finish. |
+| `tests/__init__.py` | Empty. Without it, `python3 -m unittest` finds no tests. |
+| `tests/test_paper_comparison.py` | 10 tests of comparison, with the model replaced by fixed answers. `four_row_reuse(markdown)` finds a paper that cites one sentence in all four rows. |
+| `tests/test_topic_explainer.py` | 14 tests: 11 of the overview and 3 of how the pipeline adds it to the report, with the model replaced by fixed answers |
+| `tests/test_tool_call.py` | 24 tests, with the model, the search, and arXiv replaced by fixed answers. Tool call: the model's question is used only when it is a faithful copy, one search runs even when the model makes no call or Ollama fails, a call to an unknown function is not run, and the report and history record the call. One-paper lookup: a DOI, a link, or an exact title is looked up and not searched, the reply has no overview and no comparison hint, a question is never checked as a title, and a lookup that finds nothing keeps the earlier papers. Web chat: what counts as small talk and as a request to search. |
+| `tests/test_context_window.py` | 7 tests of `context_usage`, `context_warning`, and the count that `answer_from_memory` records |
+| `tests/test_routing.py` | 41 tests of `classify_intent`, with the model replaced by fixed answers. Before the first search: every sample question of `test2.json` and `TEST3.json` starts a search with no model call; small talk and a message with no subject do not; a question about LitScout is checked with the model. After a search: each pattern rule, and every branch of the model step, including "no search when the model cannot name a subject" and "no search when the papers already use the subject's words". Also the helper functions, and three runs of `LitScout.chat` from start to finish. |
 | `score.py` | From Phase 1. It scores `screener`, `details`, `summarizer`, `search`, or `explainer` on the papers in `data/`: `python3 score.py screener`. The file says "Do not change this file." |
 | `data/cases.json` | 10 real arXiv papers about driving in bad weather, 5 that fit and 5 that do not, with the question and criteria `score.py` uses |
 | `data/my_cases/*.json` | 30 more papers for each of the five tools |
@@ -789,7 +792,7 @@ Known problems: 18.
 | `TEST3.json` | 3 sample requests; the first has one paper that does not fit and one broken DOI |
 | `requirements.txt` | `ollama>=0.6` and `streamlit>=1.27` |
 
-Run all five test files with `python3 -m unittest -v test_paper_comparison test_topic_explainer test_tool_call test_context_window test_routing`. All 96 tests pass. No test covers the wording of `answer_from_memory`'s replies, `analyze_supplied`, or the web page.
+Run all the tests from the project folder with `python3 -m unittest`. Add `-v` to list every test. To run one file, name it with its folder: `python3 -m unittest -v tests.test_routing`. All 96 tests pass. A test file cannot be started on its own: `python3 tests/test_routing.py` ends with "No module named 'main_chat'". `tests/test_routing.py` reads `test2.json` and `TEST3.json` from the project folder. No test covers the wording of `answer_from_memory`'s replies, `analyze_supplied`, or the web page.
 
 ## 9. Phase 3 rubric analysis
 
@@ -994,7 +997,7 @@ This row is not met yet. The table above is what stands in the way (problem 17).
 - Two example files were added for the guide to point to: `examples/request.json` and `examples/papers.json`.
 - Still missing: the clickable video thumbnail near the top.
 - Still out of date: the "Function guide". It does not list `find_paper`, `plan_tool_call`, `run_tool_call`, or the context-window functions, and it says `analyze_supplied` screens papers.
-- The guide describes the working files. It is true for someone who clones the repository only when `web_app.py`, `main_chat.py`, `llm/arxiv_api.py`, and `examples/` are committed together.
+- The guide and the files it depends on (`web_app.py`, `main_chat.py`, `llm/arxiv_api.py`, and `examples/`) were committed together in commit `809ad33`.
 
 ### 9.8 Explainer Video (2 points)
 
@@ -1294,6 +1297,15 @@ The numbers are this file's own. They are in order of how directly each problem 
 | The terminal's table of things to type | `python3 main_chat.py` with the 7 lines of that table: a question about robots, "explain paper 2 in plain words", `compare 1, 3`, "find papers about wildfire spread prediction", "find the paper Attention is All You Need", `reset`, `quit` | 488 seconds in all. Both searches ranked 5 papers, the follow-up began with "Essay 2:", the comparison gave a table, and the lookup gave "Found on arXiv: Attention Is All You Need". |
 | A paper's link pasted in the terminal | `https://arxiv.org/abs/1706.03762`, then "what problem does it solve?" | 27 seconds for both. The paper was found, and the question was answered from it. |
 | Ollama not running | The program pointed at a closed port, with one question | A report with no papers after 2 seconds. Its warnings say "Failed to connect to Ollama. Please check that Ollama is downloaded, running and accessible." |
+
+**Ran later on December 11, after the test files moved into `tests/`.**
+
+| What | How | Result |
+|---|---|---|
+| All unit tests | `python3 -m unittest`, from the project folder | 96 of 96 passed, and none was skipped |
+| Each test file on its own | `python3 -m unittest tests.test_routing`, and the same for the other four | 41, 24, 7, 10, and 14 tests passed |
+
+The earlier rows in this section that name a test file show the command as it was run then, when the test files were in the project folder.
 
 **Not run.** The README's Windows commands. The web page in a real browser. `main_adjust.py`. The full `score.py` sets for the four tools other than the screener. All 10 requests of `test2.json` in file mode (two of its questions were used). The README's install steps on a clean computer.
 
