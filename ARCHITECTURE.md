@@ -2,7 +2,7 @@
 
 This file describes how LitScout is built today: what each feature does, how a request moves through the program, what every file and function is for, and how the current code measures up against the Phase 3 rubric.
 
-- **Code described:** branch `phase3-paper-comparison`, commit `2c7de6e`, plus one change that was not committed when this was written: `main_adjust.py` was deleted (section 8).
+- **Code described:** branch `phase3-paper-comparison`, commit `fc3e263`, plus changes that were not committed when this was written: the web page's two-pane layout and its live view of a search in `web_app.py` (section 5.4), the new file `search_progress.py`, the way the tool call's question is cleaned in `main_chat.py` (section 5.2), `MIN_RELEVANCE` set back to 10 in `research_pipeline.py`, two new test files, and the matching lines of the README.
 - **Use commit `809ad33` or a later one.** Commit `6b19388`, just before it, is not complete on its own. It has `main_chat.py` without the line in `llm/arxiv_api.py` that the file needs, so a first message that reads like a title ends with "Error: name 'start' is not defined". It also holds the first version of the routing fix; `809ad33` has the second (section 9.9, problems 2 and 10).
 - **Checked on:** December 11, 2026, by reading every file and by running the program with `llama3.2`. Section 10 lists exactly what was run. The rubric analysis in section 9 was measured at commit `10c3b3b`; the note at its top says what has changed since.
 - **Words used here:** "the model" means `llama3.2` running in Ollama. "Terminal" means the command line. "Was seen" means it happened in a run on that day.
@@ -122,6 +122,7 @@ How to read it:
 ls-baker/
 ├── main_chat.py               The program: terminal conversation and file mode
 ├── web_app.py                 The web page (Streamlit)
+├── search_progress.py         Follows a running search, for the web page's short live view
 ├── research_pipeline.py       One search, from question to report
 ├── main.py                    Phase 2 program, with its own older copy of the search
 ├── llm/
@@ -141,9 +142,11 @@ ls-baker/
 │   ├── __init__.py                Empty. It lets that command find the tests.
 │   ├── test_paper_comparison.py   10 tests of comparison, with fixed model answers
 │   ├── test_topic_explainer.py    14 tests of the overview, with fixed model answers
-│   ├── test_tool_call.py          24 tests of the tool call and the one-paper lookup, with fixed answers
+│   ├── test_tool_call.py          27 tests of the tool call and the one-paper lookup, with fixed answers
 │   ├── test_context_window.py     7 tests of the context-window counts and warnings
-│   └── test_routing.py            41 tests of how the terminal conversation routes a message, with fixed answers
+│   ├── test_routing.py            42 tests of how the terminal conversation routes a message, with fixed answers
+│   ├── test_search_progress.py    9 tests of the live view of a search, on the messages of a real search
+│   └── test_web_app.py            8 tests of the web page, run without a browser, with fixed answers
 ├── score.py                   Phase 1 scoring script for five of the tools
 ├── data/
 │   ├── cases.json             10 papers used by score.py
@@ -187,7 +190,7 @@ What depends on what:
 | Context-window display | New | Automatic: a bar in the web page's sidebar, and a warning line in the terminal | How many tokens the last reply used out of its window, and a warning to start a new conversation when the window is almost full or full | `context_usage` and `context_warning` in `main_chat.py`; the sidebar in `web_app.py` |
 | Follow-up questions | New | In the terminal conversation or the web page's Chat mode, after a search: "explain paper 2 in plain words" | An answer written from the saved abstracts. For one named paper, the reply starts with "Essay 2:" and the paper's title. | `answer_from_memory` in `main_chat.py` |
 | Compare papers | New | In the terminal or the web page, after a search: "compare 1, 3" | A table with one column per paper and four rows: research question, method, data or setting, reported finding. Each cell is a quote with its sentence label, such as (#1 S3). | `llm/paper_comparison.py` |
-| Web page | New | `python3 -m streamlit run web_app.py` | A chat on the left with a Chat mode and a Search mode. On the right, a "Research library" with every paper found, the overview, and a button to download each report. | `web_app.py` |
+| Web page | New | `python3 -m streamlit run web_app.py` | Two panes that fill the window and scroll on their own. On the left, a chat with a Chat mode and a Search mode, its input box, and at its top a list of the latest papers by number. On the right, a "Research library" with every paper found, the overview, and a button to download each report. | `web_app.py` |
 | Supplied papers | New | Web page: upload a JSON list of papers. File mode: a request with `top_papers`. | The supplied papers graded and ranked against the question, with no arXiv search and no check that the papers are real | `analyze_supplied` in `main_chat.py` |
 
 ## 5. How the program flows
@@ -259,7 +262,14 @@ When Ollama cannot be reached, rule 5 searches and the model step answers `FOLLO
 1. **Pick the text to search.** `_search_text` takes the user's own words, with "change my topic to" cut from the front and "find me some papers" cut from the end. If the message names no subject at all ("find me some papers", "Great, find me five more papers."), the last topic is used again. If there is no last topic, the reply is "What research topic would you like me to search for?" and nothing runs. A request to change topic that names no new one ("let's change the topic") gets the same reply, and the old topic is not searched again.
 2. **Ask the model to call a tool.** `plan_tool_call` sends that text to `ollama.chat()` with two tools. `research(question)` is for a question or a topic. `find_paper(reference)` is for one named paper: a title, an arXiv link, an arXiv ID, or a DOI. The system message tells the model to call exactly one of them, once. The reply is capped at 120 tokens.
 3. **Check which function fits.** The model's choice is not the last word. `find_paper` runs when the message names one paper outright (a DOI, a link, an ID, a title in quotes, or wording such as "find the paper ..."), or when arXiv has a paper with exactly the title that was typed. Otherwise `research` runs. LitScout asks arXiv about the title when the model called `find_paper`, or when the text has 4 or more words and is not worded as a question. Section 5.8 describes the lookup.
-4. **Check the question.** For `research`, the question must be a faithful copy: the user's words with nothing removed but filler words ("umm", "like", "you know"). If the model shortened, reworded, or added to the question, or made no call at all, LitScout searches the user's own words. Whenever the call that runs is not exactly the model's own, the call's `note` says why.
+4. **Clean the question.** For `research`, the question that is searched is the user's own words without the filler words ("umm", "like", "you know"). The model does the cleaning, and each version it gives is used only if it is a faithful copy: the user's words with nothing removed but filler words.
+   - **First, the question in the model's tool call.**
+   - **If that version dropped, added, or changed other words, the model is asked once more,** in a plain request with no tools (`CLEAN_QUESTION_PROMPT`): rewrite the question without its filler words, and keep every other word. The call's `note` then reads "The model cleaned the question in a second request, because its tool call changed other words."
+   - **If that version is not a faithful copy either, LitScout removes the filler words itself** with `_without_fillers`, and the `note` says so.
+   - **The model's version gets that same cleanup at the end,** because the model sometimes leaves a filler in ("how do chatbots, like, look up ...").
+   - A message with no filler words is searched as it is.
+
+   Whenever the call that runs is not exactly the model's own, the call's `note` says why.
 5. **Show the call.** The terminal prints it, for example `[LitScout] Tool call: research(question="how do self-driving cars see the road when it snows")`. Section 5.4 says how the web page shows it.
 6. **Run it once.** `run_tool_call` calls the function through `self.tools`. Only the model's first call is used, so one message starts one search.
 7. **Give the report to the user.** The report records the call (`tool_call`), the question that was searched (`search_question`), and, as `original_question`, what the user typed. The comparison hint is added only to a ranked list of 2 or more papers. The model's call and a short result are also added to `messages`, as an `assistant` message with `tool_calls` and a `tool` message. Later answers do not read those two messages.
@@ -267,6 +277,8 @@ When Ollama cannot be reached, rule 5 searches and the model step answers `FOLLO
 A message that names one paper outright skips `classify_intent` and goes straight to step 2.
 
 **Why the check is strict.** In a trial on 24 messages, the model called the tool 23 times, and 15 of its questions were faithful copies. The others had dropped or added words, and that changes what is searched. For "how to prevent heart attack" the model passed "prevent heart attack", which the question cleaner then turned into "What is the cause of a heart attack?". With an earlier wording of the prompt, the model also added things the user never said ("AI tools like Deep Dream or Prisma").
+
+**Why the model is asked twice.** On 35 spoken questions, the question in the model's tool call was a faithful copy 15 times. Most of the other 20 were cut short at an apostrophe: for "so, uh, how can a bunch of phones, like, train an AI model together without, um, sharing people's private data?" the tool call held "how can a bunch of phones train an AI model together without sharing people". Asked again in a plain request, the model gave a faithful copy for 15 of those 20. So the model cleaned 30 of the 35 questions, and LitScout's own cleanup handled the other 5. All 35 questions that would be searched were faithful copies with no filler words left.
 
 **Why the report is not sent back to the model.** The usual tool-call pattern returns the tool's result to the model, which then writes a closing reply. That was tried. In 8 of 8 tries the closing reply contained paper records the model had made up, and one reply with no length cap never ended. So the `research` tool returns its report straight to the user, and the list of papers always comes from the code.
 
@@ -347,10 +359,22 @@ flowchart TD
     H -- "found" --> C1
 ```
 
+**The layout.** The page is two panes that fill the window, next to Streamlit's sidebar. Each pane scrolls on its own, and the page itself does not scroll.
+
+- **The chat pane, on the left,** has three parts from top to bottom: the list "Papers you can ask about", the messages, and the input box. Only the messages scroll, and they move to the newest message after every reply.
+- **The list "Papers you can ask about"** appears once a report has ranked papers. It shows the papers of the latest report by number, and each title is a link. These are the papers that "paper 2" and "compare 1, 3" mean. Clicking its heading folds the list away, and it stays folded while the chat goes on.
+- **The library pane, on the right,** holds the "Research library". It keeps its scroll position while the user chats.
+- **The input box is inside the chat pane.** Streamlit pins a chat input to the bottom of the whole page only when it is outside every container.
+- **How the panes get their size.** Each pane is a container with a key: `chat_pane`, `chat_messages`, `library_pane`, and `pinned_papers`. Streamlit turns a key into the CSS class `st-key-<key>`. `PAGE_CSS` uses those classes to make both panes as tall as the window, and to give the messages the room that the list and the input box leave.
+- **On a narrow window,** such as a phone, Streamlit puts the library pane under the chat pane, and the page scrolls.
+- **On an older Streamlit** that does not know keys or fixed heights for containers, `_box` falls back to a plain container. The page then works, but the panes do not fill the window.
+
 1. A new conversation starts with "Welcome to LitScout, Do you want to chat with me or search for ArXiv articles? (please type in Chat or Search)". Until the user types `Chat` or `Search`, every other message gets "Please type **Chat** or **Search** to choose a mode."
 2. **Search mode** takes exactly one message as the research question.
    - With an uploaded JSON file, `analyze_supplied` ranks the uploaded papers. With no file, the search goes through the tool call of section 5.2: `agent.plan_tool_call(question)`, then `agent.run_tool_call(call)`. No recommended papers are passed, so nothing is checked against arXiv as a citation.
-   - **The page shows the tool call in three places.** While the search runs, a status box reads "Tool call: research" with the call inside it, such as `research(question="how do self-driving cars see the road when it snows")`. The chat reply then starts with the same line, after "**Tool call:**". The Research library repeats it as a caption under the report's heading. If LitScout replaced the model's question with the user's own words, or ran the tool without a call from the model, a short note says so.
+   - **The page shows the tool call in three places.** While the search runs, a status box reads "Tool call: research" with the call inside it, such as `research(question="how do self-driving cars see the road when it snows")`. The chat reply then starts with the same line, after "**Tool call:**". The Research library repeats it as a caption under the report's heading. The note about the call, when there is one, is in the chat reply only, in italics under that line. It says, for example, that the model cleaned the question in a second request, or that LitScout ran the tool without a call from the model (section 5.2, step 4).
+   - **The status box shows the search as it runs.** Under the call, a few lines of small print are rewritten in place at every step: the step in bold ("Searching arXiv, round 2 of at most 5"); "Searching for:" with the question as the question cleaner left it; "Keywords:" with the keyword sets of the current round; and a count such as "3 of 5 papers found · 12 screened · Screening paper 9 of 20: ...". `SearchProgress` in `search_progress.py` builds these lines from the search's progress messages. `_watching_search` in `web_app.py` hands it each message by wrapping `research_pipeline.progress` for the length of the search, so the terminal still gets every line.
+   - **The library keeps a record of the search.** Under the heading of each search, a folded box "How this search ran" holds the question that was searched, every keyword set, and one line of counts, such as "Search rounds: 2 · papers screened: 15 · papers ranked: 5". A report from an uploaded file, or for one named paper, has no keywords, so it gets no such box.
    - **One named paper.** When the tool call is `find_paper`, the reply is that paper as `format_lookup` lays it out: title, link, plain-English explanation, quote, summary, and key details. There is no overview and no comparison hint. The paper joins the Research library, and the mode goes back to `chat`. If the paper was not found, the reply says why, nothing is added to the library, and the page stays in Search mode.
    - **A ranked list.** The report is added to the "Research library" column on the right. The chat reply is written by `agent.answer_from_memory(question, "FOLLOW_UP")`: the model answers the research question from the ranked abstracts. The overview text and the comparison hint are added after it, and only when 2 or more papers were ranked. If no paper was ranked, the reply is `format_report(report)`. The mode goes back to `chat`.
 3. **Chat mode.**
@@ -360,8 +384,8 @@ flowchart TD
    - **Once a search has found papers, any other message that is not small talk is answered from those papers.** It goes to `agent.answer_from_memory(question, "FOLLOW_UP")`, the same code the terminal uses, so "explain paper 2 in plain words" explains paper 2.
    - Small talk (a greeting, thanks, a question about LitScout itself), and every message before the first search, goes to `_general_chat`. It sends `ollama.chat()` a short system prompt and the last 12 general-chat messages, with no papers. The text `(If you want to search for ArXiv Articles, then type "Search Article")` is added to every reply.
 4. **The sidebar** has a "New conversation" button, a check box "Find or add research papers" (when it is off, Search mode replies "Research is turned off."), the JSON upload, and a "Context window" bar: the tokens the last reply used out of its window, such as "660 of 4,096 tokens (16%)". Section 12 explains it.
-5. **Context warnings.** Under the chat, the page shows a warning when the last reply used 80% or more of its window, and an error when the window is full. Both say that the oldest messages are cut off and ask the user to click "New conversation".
-6. **Several passes per message.** The script saves the user's message and reruns, reruns once more so the message is on screen, and only then does the work and reruns to show the reply.
+5. **Context warnings.** After the last message, the page shows a warning when the last reply used 80% or more of its window, and an error when the window is full. Both say that the oldest messages are cut off and ask the user to click "New conversation".
+6. **Several passes per message.** The script saves the user's message and reruns, reruns once more so the message is on screen, and only then does the work and reruns to show the reply. While the work runs, the "Choosing a tool…" spinner and the tool-call status box are drawn in the chat pane, under the last message.
 
 The page does not use `LitScout.chat` or `classify_intent`. The user picks the mode by typing a word. In Chat mode two simple checks in `main_chat.py`, `asks_to_search` and `is_small_talk`, decide who answers a message.
 
@@ -442,6 +466,7 @@ Every call uses `llama3.2`.
 | `_about_litscout` in `main_chat.py` (rules 5 and 9 of `classify_intent`) | `ollama.chat()`, only for a message with a word such as "you" or "search" | One word: `TOOL` or `TOPIC` | temperature 0, at most 8 tokens |
 | `_same_topic_or_new` in `main_chat.py` (rule 9 of `classify_intent`) | `ollama.chat()`, once, and once more after the answer `NEW` | One word (`SAME`, `NEW`, or `CHAT`); then the subject in a few words, or `NONE` | temperature 0, at most 8 tokens, then at most 24 |
 | `_model_tool_call` in `main_chat.py` (the `research` and `find_paper` tools) | `ollama.chat()` with `tools` | A tool call | temperature 0, at most 120 tokens |
+| `_model_cleaned_question` in `main_chat.py` (step 4 of the tool call) | `ollama.chat()`, only when the question in the tool call was not a faithful copy | The question without its filler words, as text | temperature 0, at most 160 tokens |
 | `answer_from_memory` in `main_chat.py` | `ollama.chat()` | Free text | temperature 0, `num_ctx` 16384 (`ANSWER_NUM_CTX`) |
 | `compare_papers` in `llm/paper_comparison.py` | `ollama.chat()` | JSON that must match a schema | temperature 0, `num_ctx` 12288 |
 | `_general_chat` in `web_app.py` | `ollama.chat()` | Free text | temperature 0, `num_ctx` 4096 (`CHAT_NUM_CTX`) |
@@ -466,7 +491,7 @@ No model is used by `llm/arxiv_api.py`, `llm/verifier.py`, `format_report`, `for
 
 Each table lists every function in the file. "Problem N" points to the numbered list in section 9.9.
 
-### `main_chat.py`: the program (986 lines)
+### `main_chat.py`: the program (1,062 lines)
 
 The terminal conversation, the file mode, the tool call, the one-paper lookup, the context-window counts, and the choice between search, follow-up, and comparison.
 
@@ -480,6 +505,8 @@ The terminal conversation, the file mode, the tool call, the one-paper lookup, t
 | `TOOL_SCHEMAS` | | The descriptions of the two tools given to the model: `research(question)` and `find_paper(reference)` |
 | `TOOL_PROMPT` | | The system message for the tool call: call exactly one tool, once. `find_paper` for one named paper; `research` for a question or a topic, with the user's message copied word for word, minus filler words. |
 | `FILLER_WORDS`, `FILLER_PHRASES` | | The filler words ("umm", "like") and phrases ("you know") the model may remove from the user's message |
+| `HESITATION_WORDS`, `QUESTION_STARTS` | | Hesitation sounds ("um", "uh", "hmm"), which `_without_fillers` removes wherever they are; and the words that open a question ("how", "can", "is"), which let it spot a filler in front of one ("so how do ...") |
+| `CLEAN_QUESTION_PROMPT` | | The system message of the second request for a cleaned question: rewrite the question without its filler words, keep every other word, and do not answer it |
 | `NOT_SUBJECT_WORDS` | | Words that cannot name a research subject on their own: function words, filler words, request words ("find", "papers", "more"), everyday words of greetings and small talk ("good", "afternoon", "work"), and words about the user's own task or about papers in general ("thesis", "review", "abstract") |
 | `NOT_TITLE_STARTS` | | Words that start a question or a request ("how", "find", "tell"). A text that starts with one is not checked as a paper title. |
 | `DOI_PATTERN` | | The pattern of a DOI |
@@ -510,7 +537,7 @@ The terminal conversation, the file mode, the tool call, the one-paper lookup, t
 | `LitScout.compare_recommendations(question)` | A comparison request | The comparison table, or a sentence that says what to type. A model or format error gives "I couldn't generate a comparison with valid abstract references. Try again." |
 | `LitScout._finish_research(report, offer_comparison=False)` | A Report | Remembers the report and returns `report_text(report)`. The comparison hint is added in a conversation, for a ranked list of 2 or more papers, and never for a lookup. |
 | `LitScout.classify_intent(question)` | A message | `"NEW_RESEARCH"`, `"FOLLOW_UP"`, or `"GENERAL_CHAT"`, from nine rules checked in order. See 5.2. |
-| `LitScout._without_fillers(text)` | Text | The text without filler words and filler phrases, in its own order: "uh, so, like, can AI, you know, prove theorems?" gives "can AI, prove theorems?". The routing prompts are given this version. |
+| `LitScout._without_fillers(text)` | Text | The text without its filler words, and with nothing else changed: "so, uh, how can phones, like, train a model without, um, sharing data?" gives "how can phones train a model without sharing data?". A hesitation sound is removed wherever it is. Another filler ("like", "so", "you know") is removed only where it is set off from the sentence: by commas on both sides, or in the run of fillers that opens the message. So "apps like Netflix" and "do you know" keep their words. It is used for the routing prompts, as the last resort for the tool call's question, and as the final cleanup of the model's version. |
 | `LitScout._stem(word)` | A word | The word without a common ending, so "errors" and "error", or "predicting" and "prediction", count as the same word |
 | `LitScout._new_subject_words(text)` | Text | Its words that can name a subject and that the papers on screen do not use in their titles, abstracts, summaries, or explanations, or in the question that was searched |
 | `LitScout._short_answer(system, user, limit)` | A system message, a user message, and a limit in tokens | The model's short answer from one `ollama.chat()` call, or `""` when Ollama cannot be reached |
@@ -523,12 +550,13 @@ The terminal conversation, the file mode, the tool call, the one-paper lookup, t
 | `LitScout._is_faithful_copy(candidate, source)` | The model's question; the user's text | `True` when the two have the same words once filler words are removed |
 | `LitScout._search_text(question)` | A message | `(text, reused)`: the text to search for, and whether it is the last topic used again. The text is `None` when the message names no subject and there is no last topic, and when the message asks to change topic without naming a new one. |
 | `LitScout._model_tool_call(source)` | The text to search for | `(name, arguments)` for the model's first call to a function in `tools`, or `None` when it made no usable call or Ollama could not be reached |
+| `LitScout._model_cleaned_question(source)` | The text to search for | The model's answer to a plain request to rewrite the text without its filler words (`CLEAN_QUESTION_PROMPT`), or `""` when Ollama cannot be reached. `plan_tool_call` uses it only when it is a faithful copy. |
 | `LitScout._named_paper(text)` | A message | The one paper it names outright, or `None`: an arXiv DOI, link, or ID; another publisher's DOI; a title in double quotes; or a title after wording such as "find the paper ..." or "paper titled ..." |
 | `LitScout._could_be_title(text)` | Text | `True` when it is not worded as a question or a request: no question mark at the end, at most 30 words, and no first word from `NOT_TITLE_STARTS` |
 | `LitScout._exact_arxiv_title(text)` | Text | The arXiv paper whose title is exactly this text, or `None`. Also `None` when arXiv cannot be reached. |
 | `LitScout.is_small_talk(question)` | A message | `True` for a message made only of greetings, thanks, and short reactions, for "are you a bot?", and for a question about LitScout that names no subject: "what can you do?", but not "what can you do about overfitting?". It is rule 4 of `classify_intent`, and the web page's Chat mode sends these messages to the general chat. |
 | `LitScout.asks_to_search(question)` | A message | `True` for "find papers about ...", or a message with a DOI or an arXiv link or ID. The web page's Chat mode answers these with a fixed reply. |
-| `LitScout.plan_tool_call(question)` | A message | The tool call to run (section 6), or `None` when there is no topic. It asks the model, then settles on `find_paper` or `research` as section 5.2 describes. |
+| `LitScout.plan_tool_call(question)` | A message | The tool call to run (section 6), or `None` when there is no topic. It asks the model, then settles on `find_paper` or `research` as section 5.2 describes. For `research`, the question comes from the model's tool call, or from a second request to the model, or from LitScout's own cleanup, in that order (section 5.2, step 4). |
 | `LitScout.run_tool_call(call)` | A planned tool call | The Report from running the function once, with `search_question`, `tool_call`, and the user's words as `original_question` |
 | `LitScout.batch_research(question, papers, supplied)` | One request from a file | The report text. It calls `analyze_supplied` when `supplied` is given, and `run(question, papers)` when it is not. No tool call is made in file mode. |
 | `analyze_supplied(question, papers)` | A question and a list of paper objects | A Report with no search. See 5.7. |
@@ -536,7 +564,7 @@ The terminal conversation, the file mode, the tool call, the one-paper lookup, t
 
 Known problems: 1, 5, 9, 11, 12, 13, and 21. Problems 2 and 10 are fixed.
 
-### `web_app.py`: the web page (312 lines)
+### `web_app.py`: the web page (440 lines)
 
 Streamlit runs this file from the top after every click or message.
 
@@ -547,14 +575,35 @@ Streamlit runs this file from the top after every click or message.
 | `CHAT_SEARCH_HINT` | | `(If you want to search for ArXiv Articles, then type "Search Article")`, added to every general-chat reply |
 | `SEARCH_GUIDE` | | The fixed reply when a chat message asks for a search: "I can search arXiv for that. Type **Search Article** first. Then send your question, or one paper's title, link, or DOI." |
 | `WELCOME` | | The first message of a new conversation |
+| `PANE_HEIGHT` | | `640`: the height of a pane in pixels where `PAGE_CSS` does not apply, such as an old browser |
+| `PAGE_CSS` | | The page's CSS: less empty space above and below, both panes as tall as the window, only the messages scrolling inside the chat pane, and close-set lines in the list of papers. It finds the panes by the classes `st-key-chat_pane`, `st-key-chat_messages`, `st-key-library_pane`, and `st-key-pinned_papers`. |
 | `_initialize_state()` | | Fills `st.session_state` on first run: `agent` (a `LitScout`), `transcript`, `reports`, `mode`, `pending_question`, `pending_render`, `research_enabled`, `general_messages`, `context_usage` |
 | `_load_supplied_papers(upload)` | The uploaded file | The list of papers. Raises `ValueError` with a plain message for a file that is not JSON, an empty list, or a paper with no text, no link, or no title. |
+| `_box(key, height=None, border=False)` | A key, and optionally a height in pixels and a border | A Streamlit container with that key, so `PAGE_CSS` can find it. An older Streamlit that does not know one of these options gets a plain container. |
+| `_paper_line(number, paper)` | A number and a Paper | One line of the list of papers: the number and the title, as a link when the paper's link is a web address. Characters that mean something in Markdown are escaped, so the title shows as it is written. |
+| `_show_pinned_papers()` | | Draws the list "Papers you can ask about" at the top of the chat pane: the ranked papers of the agent's latest report. Draws nothing when there are none. |
 | `_general_chat(question)` | A chat message | The model's reply plus the search hint, from one `ollama.chat()` call on `general_messages` with `num_ctx` set to `CHAT_NUM_CTX`. Keeps the system message and the last 12 messages. Stores the call's context usage in `st.session_state.context_usage`. |
-| `_run_search(question, upload)` | The message sent in Search mode; the upload or `None` | The chat reply. See 5.4. With no upload it plans the tool call, shows it in a status box while it runs, and starts the reply with the "Tool call:" line. For `find_paper` the reply is the one paper, with no overview and no comparison hint. For `research` it is the answer from the papers, then the overview and the hint when 2 or more papers were ranked. |
+| `_watching_search(show)` | A function that takes one message | For use with `with`. While the block runs, every progress message of the search is also passed to `show`. It wraps `research_pipeline.progress` and puts the original back afterward, so the terminal still gets every line. |
+| `_run_search(question, upload)` | The message sent in Search mode; the upload or `None` | The chat reply. See 5.4. With no upload it plans the tool call, shows it in a status box while it runs, and starts the reply with the "Tool call:" line. For `find_paper` the reply is the one paper, with no overview and no comparison hint. For `research` it is the answer from the papers, then the overview and the hint when 2 or more papers were ranked. While a `research` call runs, the status box shows the live view that `SearchProgress` builds, and the report gets a `search_summary` line for the library. |
 | `_handle_input(question, upload)` | One message | The reply, chosen by the current mode. See 5.4. In Chat mode: a comparison, the fixed search guide, an answer from the papers found, or the general chat. |
-| Script body | | Sidebar: new conversation (which also clears the context reading), check box, upload, and the "Context window" bar. Left column: the chat so far, then the context warning when there is one. Right column, "Research library": for each report, newest first, a caption with the tool call, the overview, then each ranked paper in a box that opens, with its link, "Why read it", key details, summary, quote, explanation, and abstract; a "Download report" button that saves `report_text(report)` as a text file; and the report's warnings. Bottom: the chat box and the handling of a new message in several passes. |
+| Script body | | Sidebar: new conversation (which also clears the context reading), check box, upload, and the "Context window" bar. Left column, the chat pane: the list of papers, then the messages so far with the context warning after them when there is one, then the input box. Right column, the library pane, "Research library": for each report, newest first, a caption with the tool call, a folded box "How this search ran" (the question that was searched, the keywords, and the counts), the overview, then each ranked paper in a box that opens, with its link, "Why read it", key details, summary, quote, explanation, and abstract; a "Download report" button that saves `report_text(report)` as a text file; and the report's warnings. Last: the handling of a new message in several passes. |
 
 Known problems: 5, 8, 20, and 21.
+
+### `search_progress.py`: the short view of a running search (132 lines)
+
+This file has no Streamlit code and no model call. It turns the progress messages of `research_pipeline.run` into a few short lines for the web page.
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `TITLE_LENGTH` | | `70`: a longer paper title is cut between two words, so the view stays short |
+| `plain_text(text)` | A paper title or a question | The same text with a backslash before each character that Markdown reads as formatting (`*`, `_`, `` ` ``, `[`, `]`, `~`, `$`, and the backslash), so the page shows the text exactly as it is. Without it, "2*3*4" loses its stars and "a $5 sensor or a $20 one" turns into a formula. |
+| `SearchProgress(wanted=5)` | How many papers the search tries to find | One search being followed. It holds the step that is running, the cleaned-up question, the keyword sets of the current round and of all rounds, the number of rounds, the papers screened and kept, and what is being worked on right now. |
+| `SearchProgress.update(message)` | One progress message, as `research_pipeline.progress` gets it | Takes in what the message says: "Search round 2/5" sets the step, "Search queries: [...]" sets the keywords, "Screening 9/20: ..." counts one more screened paper, and so on. A message it does not know changes nothing. |
+| `SearchProgress.headline()` | | The step that is running, as one bold line of Markdown |
+| `SearchProgress.details()` | | At most three lines under it: "Searching for:", "Keywords:", and the counts with the paper being worked on. The question and the paper's title go through `plain_text`. |
+| `SearchProgress.markdown()` | | The headline and the details together: the live view, at most four lines |
+| `SearchProgress.summary(ranked=None)` | The number of papers in the final ranking, when known | One line for after the search: "Search rounds: 2 · papers screened: 15 · papers ranked: 5" |
 
 ### `research_pipeline.py`: one search (550 lines)
 
@@ -562,7 +611,7 @@ Known problems: 5, 8, 20, and 21.
 |---|---|---|
 | `ENABLE_TOPIC_OVERVIEW` | | `True`. Set it to `False` to skip the overview. |
 | `AUDIENCE`, `TOP_N` | | `"a new student in a research lab"`; `5` |
-| `MIN_RELEVANCE` | | `10`: a paper that fits but is graded below this is dropped |
+| `MIN_RELEVANCE` | | `10`: a paper that fits but is graded below this is dropped. Commit `fc3e263` has `1`; the working file was set back to `10`, which was not committed when this was written (problem 3). |
 | `MAX_SEARCH_ROUNDS`, `MAX_PER_QUERY`, `DEEP_SEARCH_PER_QUERY` | | `5`, `12`, `30` |
 | `FIRST_ROUND_TOTAL`, `EXTRA_ROUND_TOTAL`, `MAX_CANDIDATES_TOTAL` | | `30`, `24`, `126` |
 | `progress(message, started=None)` | A line of text | Prints it at once with `[LitScout]` in front, so a slow step can be seen. `started` is not used. |
@@ -760,7 +809,7 @@ The file says "Do not change this file."
 |---|---|---|
 | Used by | `main_chat.py`, `web_app.py` | Itself only |
 | Reads a request file | Through `main_chat.py` | Yes |
-| Lowest grade kept | 10 | 50 |
+| Lowest grade kept | 10 (commit `fc3e263` has 1) | 50 |
 | Search rounds | Up to 5 | Up to 4 |
 | Results per query | 12, then 17 to 30 | 8 |
 | Queries for later rounds | `build_queries` with the queries already tried; the search stops if it gives nothing new | `_follow_up_queries`: the next page of the best query, plus new queries; shorter versions of the old queries if `build_queries` fails |
@@ -782,9 +831,11 @@ Known problems: 18.
 | `tests/__init__.py` | Empty. Without it, `python3 -m unittest` finds no tests. |
 | `tests/test_paper_comparison.py` | 10 tests of comparison, with the model replaced by fixed answers. `four_row_reuse(markdown)` finds a paper that cites one sentence in all four rows. |
 | `tests/test_topic_explainer.py` | 14 tests: 11 of the overview and 3 of how the pipeline adds it to the report, with the model replaced by fixed answers |
-| `tests/test_tool_call.py` | 24 tests, with the model, the search, and arXiv replaced by fixed answers. Tool call: the model's question is used only when it is a faithful copy, one search runs even when the model makes no call or Ollama fails, a call to an unknown function is not run, and the report and history record the call. One-paper lookup: a DOI, a link, or an exact title is looked up and not searched, the reply has no overview and no comparison hint, a question is never checked as a title, and a lookup that finds nothing keeps the earlier papers. Web chat: what counts as small talk and as a request to search. |
+| `tests/test_tool_call.py` | 27 tests, with the model, the search, and arXiv replaced by fixed answers. Tool call: the model's question is used only when it is a faithful copy, one search runs even when the model makes no call or Ollama fails, a call to an unknown function is not run, and the report and history record the call. One-paper lookup: a DOI, a link, or an exact title is looked up and not searched, the reply has no overview and no comparison hint, a question is never checked as a title, and a lookup that finds nothing keeps the earlier papers. Web chat: what counts as small talk and as a request to search. Cleaning the question: a tool call that cut the question short leads to a second request, the model's second version is used when it is a faithful copy, LitScout's own cleanup is the last resort, and no second request is made when there is nothing to clean. |
 | `tests/test_context_window.py` | 7 tests of `context_usage`, `context_warning`, and the count that `answer_from_memory` records |
-| `tests/test_routing.py` | 41 tests of `classify_intent`, with the model replaced by fixed answers. Before the first search: every sample question of `test2.json` and `TEST3.json` starts a search with no model call; small talk and a message with no subject do not; a question about LitScout is checked with the model. After a search: each pattern rule, and every branch of the model step, including "no search when the model cannot name a subject" and "no search when the papers already use the subject's words". Also the helper functions, and three runs of `LitScout.chat` from start to finish. |
+| `tests/test_routing.py` | 42 tests of `classify_intent`, with the model replaced by fixed answers. Before the first search: every sample question of `test2.json` and `TEST3.json` starts a search with no model call; small talk and a message with no subject do not; a question about LitScout is checked with the model. After a search: each pattern rule, and every branch of the model step, including "no search when the model cannot name a subject" and "no search when the papers already use the subject's words". Also the helper functions, and three runs of `LitScout.chat` from start to finish. |
+| `tests/test_search_progress.py` | 9 tests of `SearchProgress`, on the progress messages of a real search: the question and the keywords appear as soon as they are known, each round shows its own keywords, the counts follow the screening, the view never has more than four lines, a title or a question with Markdown characters is shown as it is, and an unknown message changes nothing |
+| `tests/test_web_app.py` | 8 tests of the web page. Streamlit's own test tool runs the real `web_app.py` without a browser, with the model, the search, and arXiv replaced by fixed answers. The start page; a search, after which the list of papers shows the titles by number, with Markdown characters escaped and only a web address made into a link; a question about a listed paper; a one-paper lookup; a second search, after which the list shows the latest papers only; "New conversation"; and a Streamlit whose containers take no options. Also: a search leaves the record "How this search ran" in the library, and the page puts the search's own `progress` function back when the search ends. |
 | `score.py` | From Phase 1. It scores `screener`, `details`, `summarizer`, `search`, or `explainer` on the papers in `data/`: `python3 score.py screener`. The file says "Do not change this file." |
 | `data/cases.json` | 10 real arXiv papers about driving in bad weather, 5 that fit and 5 that do not, with the question and criteria `score.py` uses |
 | `data/my_cases/*.json` | 30 more papers for each of the five tools |
@@ -793,7 +844,7 @@ Known problems: 18.
 | `TEST3.json` | 3 sample requests; the first has one paper that does not fit and one broken DOI |
 | `requirements.txt` | `ollama>=0.6` and `streamlit>=1.27` |
 
-Run all the tests from the project folder with `python3 -m unittest`. Add `-v` to list every test. To run one file, name it with its folder: `python3 -m unittest -v tests.test_routing`. All 96 tests pass. A test file cannot be started on its own: `python3 tests/test_routing.py` ends with "No module named 'main_chat'". `tests/test_routing.py` reads `test2.json` and `TEST3.json` from the project folder. No test covers the wording of `answer_from_memory`'s replies, `analyze_supplied`, or the web page.
+Run all the tests from the project folder with `python3 -m unittest`. Add `-v` to list every test. To run one file, name it with its folder: `python3 -m unittest -v tests.test_routing`. All 117 tests pass. A test file cannot be started on its own: `python3 tests/test_routing.py` ends with "No module named 'main_chat'". `tests/test_routing.py` reads `test2.json` and `TEST3.json` from the project folder. No test covers the wording of `answer_from_memory`'s replies or `analyze_supplied`. The web page's tests cover its flow and its list of papers, not how the page looks; section 10 says how the look was checked.
 
 ## 9. Phase 3 rubric analysis
 
@@ -813,6 +864,10 @@ The Phase 3 rubric has six rows and 10 points. This section sets each feature, a
 - **Problem 9 now matters more.** Greetings and questions about LitScout reach the small-talk reply more often than before, and that reply is still wrong.
 - **The README has a new setup and usage guide,** and its course text from Phase 2 is gone. Problem 17 is partly fixed; section 9.7 says what is still missing.
 - **`main_adjust.py` was deleted.** It was an older copy of `main.py` that nothing used. Problem 18 is smaller: two copies of the search remain, not three.
+- **Problem 3 was worse for one commit.** Commit `fc3e263` set `MIN_RELEVANCE` to 1, so papers graded 1 of 100 were ranked. One search with that value showed two such papers among its three. The working file is back at 10, which was not committed when this was written.
+- **The web page has a new layout** (section 5.4): two panes that fill the window, the input box inside the chat pane, and a list of the latest papers that stays at the top of the chat. The second half of problem 20 is smaller: the ranked papers are now named in the chat pane.
+- **The tool call always shows a cleaned question** (section 5.2, step 4). When the question in the model's tool call cannot be used, the model is asked once more, and LitScout's own cleanup is the last resort. Before, the user's words were then searched with their filler words.
+- **The web page shows a search as it runs** (section 5.4): the step, the cleaned-up question, the keywords, and the counts, in a few lines of small print. The library keeps a folded record of each search.
 - Everything else in this section is unchanged. Section 10 lists what was run for these changes.
 
 | Rubric row | Points | "Full points when" |
@@ -882,7 +937,7 @@ For the request with three recommended papers, both programs printed:
 - **Citation checks are reachable only through a request file** (problem 5). A grader who uses the web page cannot test them.
 - **A question on a topic arXiv covers thinly can end with fewer than five papers.** "how to prevent heart attack", from the team's own `TEST3.json`, ranked 2 papers after 6 minutes, with the warning "Found 2 relevant paper(s), fewer than 5." (problem 6).
 
-**How the two judges behave.** A paper must pass `screen` and then get a grade of 10 or more from `grade_papers`. The two often disagree. In the five different searches run through `research_pipeline.py`, the screener accepted 139 papers, and the grader then gave 121 of them a grade of 0 or 1. On the 40 test papers of `python3 score.py screener`, the screener was right on 29, and 9 of its 11 mistakes were papers it accepted that it should have rejected. So today the grader does most of the filtering. The papers that were ranked looked relevant in every run. But the disagreement is why the Netflix question needed 102 screenings and more than 5 minutes, and why the heart-attack question ended with 2 papers after 87 screenings (problem 6).
+**How the two judges behave.** A paper must pass `screen` and then get a grade of 10 or more from `grade_papers` (1 or more in commit `fc3e263`; the numbers in this paragraph were measured with 10). The two often disagree. In the five different searches run through `research_pipeline.py`, the screener accepted 139 papers, and the grader then gave 121 of them a grade of 0 or 1. On the 40 test papers of `python3 score.py screener`, the screener was right on 29, and 9 of its 11 mistakes were papers it accepted that it should have rejected. So today the grader does most of the filtering. The papers that were ranked looked relevant in every run. But the disagreement is why the Netflix question needed 102 screenings and more than 5 minutes, and why the heart-attack question ended with 2 papers after 87 screenings (problem 6).
 
 ### 9.4 `ollama.chat()` (1 point)
 
@@ -1040,10 +1095,11 @@ The numbers are this file's own. They are in order of how directly each problem 
 
 **3. A weak paper can be shown with a reason against reading it.**
 
-- **Where:** `run` in `research_pipeline.py` (`MIN_RELEVANCE = 10`, and the stop at 5).
+- **Where:** `run` in `research_pipeline.py` (`MIN_RELEVANCE`, which was 10 when this was seen, and the stop at 5).
 - **Seen:** rank 5 in both runs of the quantum search, grade 29, "Why read it: ... it does not directly address the research question of how quantum computers deal with errors."
 - **Why:** screening stops the moment 5 papers fit, so there is never a sixth paper to take its place, and any grade of 10 or more is kept.
 - **Fix (not tried):** finish screening the round, then keep the best 5 and drop grades below 50 when at least 5 remain. A smaller change: when the grade is below 50, show the screener's reason, which is always a reason for including the paper.
+- **Worse, later on December 11:** commit `fc3e263` changed `MIN_RELEVANCE` from 10 to 1. Now only a grade of 0 is dropped, and 1 is the grade the grader gives most papers it finds unrelated. Seen in one search after the change, on the README's question about self-driving cars in snow: 3 papers were ranked, with grades 90, 1, and 1. For the two graded 1, "Why read it" says the paper "does not specifically address" or "does not address" the research question. Earlier the same day, with the value at 10, the same question ranked 5 papers in each run, and those two papers were left out ("Excluded 2510.16500: relevance grade 1/100"). The working file was then set back to 10, which was not committed when this was written.
 
 **4. A recommended paper given by title only is always `UNCHECKED`.**
 
@@ -1134,6 +1190,7 @@ The numbers are this file's own. They are in order of how directly each problem 
   - After a search, "sorry, give me a sec, still reading through these" and "do you remember these papers if i close the terminal?" were answered from the papers.
   - After a search, "none of these really fit, i meant more ... error correction for quantum networks" was answered from the papers, and no new search ran.
 - **Two word lists were extended after that run.** Stretched spellings ("heyyy") and words about the user's own task or about papers in general ("literature review", "abstract") no longer count as a subject. The first three misses above now go to small talk, and set 2 gives 38 of 40 first messages. That last number is not independent: those three messages had been seen.
+- **One message changed later.** When `_without_fillers` was rewritten for the tool call (section 5.2, step 4), all three sets were run again. Set 2 then gave 38 of 40 first messages and 55 of 60 after a search. The message that changed is "oh and, um, another thing, can AI write code that's, like, actually secure, or does it just, you know, add more bugs". Asked for the subject of the cleaned message, the model answered `NONE`, so the message is now answered from the papers. Nothing was tuned on it.
 - **What the fix does not do.**
   - A request for a new search that is worded as a complaint or a comparison is answered from the papers: "none of these really fit, I meant ...", "same thing but for floods". "Find papers about ..." always works.
   - A question about what LitScout can do, worded like a request, starts a search: "can you find papers in other languages too or just english".
@@ -1206,6 +1263,7 @@ The numbers are this file's own. They are in order of how directly each problem 
 - **Where:** `_handle_input` and `_run_search` in `web_app.py`.
 - **Seen:** a research question typed first got "Please type **Chat** or **Search** to choose a mode." After both searches the chat reply described a single paper; the five papers were only in the library.
 - **Fix (not tried):** treat a first message that is neither word as the research question. Start the reply after a search with the five titles and links.
+- **Smaller, later on December 11:** after a search, the list "Papers you can ask about" at the top of the chat pane names every ranked paper by number, with a link. The chat reply itself still describes one paper, and a question typed before a mode is chosen is still dropped.
 
 **21. Leftover code and notes that no longer match.**
 
@@ -1282,7 +1340,7 @@ The numbers are this file's own. They are in order of how directly each problem 
 | Is a message about LitScout itself? | `ABOUT_LITSCOUT_PROMPT` on 37 questions and remarks about LitScout, on 30 research questions written with words such as "you" or "search", and on 131 other research messages | 31 of 37 answered `TOOL`. 30 of 30 and 130 of 131 answered `TOPIC`. The one wrong answer was for "what makes a good password?", which has no word that points at LitScout, so the model is never asked about it. |
 | First version of the fix | Independent set 1, run once | 31 of 40 first messages and 51 of 60 after a search |
 | Second version of the fix | Independent set 2, run once, before any of its messages had been seen | 35 of 40 and 56 of 60 |
-| The code as it is now | The working set, and both independent sets again after the changes their misses led to | Working set: 44 of 44 first messages, and 70 of 70, 46 of 46, and 59 of 60 in its three batches of messages after a search. Independent set 1: 39 of 40 and 57 of 60. Independent set 2: 38 of 40 and 56 of 60. |
+| The code after those changes | The working set, and both independent sets again after the changes their misses led to | Working set: 44 of 44 first messages, and 70 of 70, 46 of 46, and 59 of 60 in its three batches of messages after a search. Independent set 1: 39 of 40 and 57 of 60. Independent set 2: 38 of 40 and 56 of 60. |
 | Unit tests | The five test files | 96 of 96 passed |
 | Terminal conversation, live | `python3 main_chat.py` with 8 messages: the README's spoken question typed first, three questions about the papers, "who are you?", "how does CRISPR gene editing work?", "thanks!", and "let's change the topic" | All 8 went the right way. The spoken question and the CRISPR question each printed a `research` tool call and ran a search (5 papers and 2 papers). "let's change the topic" got "What research topic would you like me to search for?". The replies to "who are you?" and "thanks!" were wrong in the way problem 9 describes. |
 | First messages that are not research questions, live | `python3 main_chat.py` with "how long does a search usually take?", "hi", "can you help me with my literature review?", and "heyyy whats up" | No search started. All four replies were of the kind problem 9 describes. |
@@ -1310,7 +1368,37 @@ The numbers are this file's own. They are in order of how directly each problem 
 
 The earlier rows in this section that name a test file show the command as it was run then, when the test files were in the project folder.
 
-**Not run.** The README's Windows commands. The web page in a real browser. `main_adjust.py`, which has since been deleted. The full `score.py` sets for the four tools other than the screener. All 10 requests of `test2.json` in file mode (two of its questions were used). The README's install steps on a clean computer.
+**Ran later on December 11, for the web page's layout.** The page was opened in Google Chrome without a window, driven by a script (Playwright). To skip the wait for a search, a small wrapper filled the page's state with a saved report and a long chat, and then ran the real `web_app.py`.
+
+| What | How | Result |
+|---|---|---|
+| The page before the change | A 1440 by 900 window, with a finished search and 11 chat messages | The page was 4,825 pixels tall. At the newest message the Research library was out of view, and the right half of the window was empty. |
+| Pane sizes | Windows of 1920 by 1200, 1440 by 900, 1280 by 720, and 1024 by 768 | Both panes were as tall as the window allowed and level with each other, and the page did not scroll. In the 1280 by 720 window the messages kept 279 pixels with the list of papers open. |
+| A narrow window | 430 by 900 | The library pane sat under the chat pane, and the page scrolled |
+| Light and dark | The same page with the browser set to each | Both rendered with Streamlit's own colors. The layout sets no color. |
+| A whole search | `Search`, then a question, with the search itself replaced by an 8-second stand-in and the model calls real | The input box stayed inside the chat pane. The "Tool call: research" box showed under the question while the search ran. Afterward the list "Papers you can ask about (5)" was at the top of the chat pane, and the library showed "Research 1". |
+| Chatting | The list folded away, then "thanks!", then the list opened, then "what is the title of paper 4?", with the library scrolled down first | The messages moved to the newest message each time. The list stayed folded or open as it was left. The library stayed at the same scroll position. The page did not scroll. |
+| One paper, and no papers | The state after a one-paper lookup; a new conversation | A list with the one paper; no list |
+| Unit tests | `python3 -m unittest`, from the project folder | 103 of 103 passed |
+| The earlier web checks | The 13 checks with a fake model, from the run for the one-paper lookup | 13 of 13 |
+| A search after `MIN_RELEVANCE` became 1 | `run` from `research_pipeline.py` on the README's question about self-driving cars in snow | 72 seconds and 3 ranked papers, with grades 90, 1, and 1 (problem 3) |
+
+**Ran later on December 11, for the cleaned question and the live view of a search.**
+
+| What | How | Result |
+|---|---|---|
+| The user's example | `_model_tool_call` on "so, uh, how can a bunch of phones, like, train an AI model together without, um, sharing people's private data?" | The tool call held "how can a bunch of phones train an AI model together without sharing people": cut at the apostrophe, so not a faithful copy |
+| Three ways to get a cleaned question from the model | 35 spoken questions: the tool call as it is, the tool call with typographic apostrophes, and a plain second request | Faithful copies: 15, 19, and 30 of 35 |
+| The whole of `plan_tool_call` | The same 35 questions, with the real model | The question came from the tool call 15 times, from the second request 15 times, and from LitScout's own cleanup 5 times. All 35 were faithful copies with no filler word left. |
+| `_without_fillers` | The 10 questions of `test2.json` and 40 other messages | Every sample question came out clean. "apps like netflix", "do you know anything about ...", and "what kind of data" kept their words. |
+| Routing after the change to `_without_fillers` | All 432 routing messages again (problem 10) | The same number went the right way as before. One message of the working set got better ("hmm ok"), and one of independent set 2 got worse: a new topic that opens with "oh and, um, another thing" is now answered from the papers. Independent set 2 is at 38 of 40 and 55 of 60. |
+| The live view, on a real search's messages | The 66 progress messages of an earlier real search, fed to `SearchProgress` one by one | At most four lines at every moment. The summary read "Search rounds: 2 · papers screened: 15 · papers ranked: 5". |
+| The live view in the browser | The same messages replayed in the page, a quarter of a second apart | The status box was 252 to 275 pixels tall with the tool call and all four lines. No page error. |
+| The live view and the record, with a real search | The real page in Chrome, driven by a script, with the real model and the real arXiv: `Search`, then the user's example question | The tool call read `research(question="How can a bunch of phones train an AI model together without sharing people's private data?")`, and the reply gave the note "The model cleaned the question in a second request, because its tool call changed other words." The status box changed 100 times in 4 search rounds, and it always held the same four items: the step, "Searching for:", "Keywords:", and the counts. In a window 1,440 pixels wide it was about 275 pixels tall, and about 300 in the first round, where the four keyword sets took two lines. The search screened 76 papers and ranked 5. "How this search ran" then showed the searched question, all 8 keyword sets, and "Search rounds: 4 · papers screened: 76 · papers ranked: 5". No page error. The reply came after 7 minutes 16 seconds, but a second search was using the model at the same time, so this is not how long a search takes on its own. |
+| Paper titles with Markdown characters | Seven titles replayed in the page: `$c^+$GAN: Complementary Fashion Item Recommendation`, which the real search had met, and six made-up ones | Before the fix the page showed `*very*` in italics, `__federated__` in bold, and `$c^+$` as a formula. With `plain_text`, six of the seven titles are shown exactly as they are. The seventh still changes: Streamlit turns `:smile:` into an emoji and takes `:red[` as a color mark. The box kept its height for all seven. |
+| Unit tests | `python3 -m unittest`, from the project folder | 117 of 117 passed |
+
+**Not run.** The README's Windows commands. The web page by hand, or in Safari or Firefox. An older Streamlit than 1.68. `main_adjust.py`, which has since been deleted. The full `score.py` sets for the four tools other than the screener. All 10 requests of `test2.json` in file mode (two of its questions were used). The README's install steps on a clean computer.
 
 **Limits of the numbers.**
 

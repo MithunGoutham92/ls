@@ -225,7 +225,7 @@ class AfterASearchTests(RoutingTestCase):
         label, model = self.route(self.agent, message, ["NEW", "AI models prove math theorems"])
         self.assertEqual(label, "NEW_RESEARCH")
         for call in model.call_args_list:
-            self.assertIn("can, AI models, prove math theorems?", call.kwargs["messages"][1]["content"])
+            self.assertIn("can AI models actually prove math theorems?", call.kwargs["messages"][1]["content"])
             self.assertNotIn("um,", call.kwargs["messages"][1]["content"])
 
     def test_unclear_model_answer_is_a_follow_up(self):
@@ -247,8 +247,24 @@ class HelperTests(unittest.TestCase):
         self.agent.remember_report(report())
 
     def test_without_fillers(self):
-        self.assertEqual(LitScout._without_fillers(SPOKEN), "how do self-driving cars, see the road when it snows?")
-        self.assertEqual(LitScout._without_fillers("how does CRISPR work?"), "how does CRISPR work?")
+        for spoken, cleaned in (
+            (SPOKEN, "how do self-driving cars see the road when it snows?"),
+            ("so, uh, how can a bunch of phones, like, train an AI model together without, um, sharing people's private data?",
+             "how can a bunch of phones train an AI model together without sharing people's private data?"),
+            ("hmm, so how do quantum computers, like, deal with errors? i heard they're, uh, super fragile or whatever",
+             "how do quantum computers deal with errors? i heard they're super fragile or whatever"),
+            ("okay so, uh, can AI actually, like, help doctors find cancer in, um, medical scans?",
+             "can AI actually help doctors find cancer in medical scans?"),
+            ("is it, like?", "is it?"),
+            ("ummm how does CRISPR work", "how does CRISPR work"),
+        ):
+            self.assertEqual(LitScout._without_fillers(spoken), cleaned)
+
+    def test_without_fillers_keeps_words_that_are_not_set_off(self):
+        for text in ("how does CRISPR work?", "how do apps like netflix decide what to recommend?",
+                     "do you know anything about plasma disruptions in tokamaks?", "what kind of data do they use?",
+                     "Well logging data analysis", "just-in-time compilation"):
+            self.assertEqual(LitScout._without_fillers(text), text)
 
     def test_new_subject_words(self):
         self.assertEqual(self.agent._new_subject_words("protein folding"), ["protein", "folding"])
@@ -290,7 +306,7 @@ class ChatTests(unittest.TestCase):
 
     def test_spoken_question_typed_first_is_searched(self):
         reply = self.chat(SPOKEN, ["The model makes no tool call."])  # the one call is plan_tool_call's
-        self.assertEqual(self.searched, [SPOKEN])
+        self.assertEqual(self.searched, ["how do self-driving cars see the road when it snows?"])
         self.assertIn("Continuous-time quantum error correction", reply)
 
     def test_request_for_papers_that_names_no_topic_asks_for_one(self):

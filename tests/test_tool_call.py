@@ -80,14 +80,14 @@ class ToolCallTests(unittest.TestCase):
 
     def test_no_tool_call_still_runs_one_search(self):
         self.chat(SPOKEN, TEXT_REPLY)
-        self.assertEqual(self.searched, [SPOKEN])
+        self.assertEqual(self.searched, [CLEAN])  # LitScout removed the filler words itself
         call = self.agent.last_tool_call
         self.assertFalse(call["called_by_model"])
         self.assertIn("did not call", call["note"])
 
     def test_call_to_an_unknown_tool_is_not_run(self):
         self.chat(SPOKEN, tool_reply(CLEAN, name="delete_everything"))
-        self.assertEqual(self.searched, [SPOKEN])
+        self.assertEqual(self.searched, [CLEAN])
         self.assertEqual(self.agent.last_tool_call["name"], "research")
         self.assertFalse(self.agent.last_tool_call["called_by_model"])
 
@@ -95,14 +95,48 @@ class ToolCallTests(unittest.TestCase):
         self.chat(SPOKEN, tool_reply(CLEAN, "how do robots walk?"))
         self.assertEqual(self.searched, [CLEAN])
 
-    def test_ollama_failure_still_searches_the_users_words(self):
+    def test_model_version_that_is_cut_short_is_replaced_by_the_cleaned_question(self):
+        # Seen with llama3.2: it stopped at the apostrophe in "people's".
+        asked = "so, uh, how can a bunch of phones, like, train an AI model together without, um, sharing people's private data?"
+        cleaned = "how can a bunch of phones train an AI model together without sharing people's private data?"
+        reply, _ = self.chat(asked, tool_reply("how can a bunch of phones train an AI model together without sharing people"))
+        self.assertEqual(self.searched, [cleaned])
+        call = self.agent.last_tool_call
+        self.assertEqual(call["text"], f'research(question="{cleaned}")')
+        self.assertIn("removed the filler words itself", call["note"])
+        self.assertIn(f"You asked: {asked}", reply)  # the report still shows what the user typed
+
+    def test_model_is_asked_again_when_its_tool_call_cut_the_question_short(self):
+        asked = "so, uh, how can a bunch of phones, like, train an AI model together without, um, sharing people's private data?"
+        cleaned = "How can a bunch of phones train an AI model together without sharing people's private data?"
+        replies = [tool_reply("how can a bunch of phones train an AI model together without sharing people"),
+                   {"message": {"content": cleaned}}]
+        with (
+            patch("main_chat.ollama.chat", side_effect=replies) as model,
+            patch.object(self.agent, "classify_intent", return_value="NEW_RESEARCH"),
+            patch("builtins.print"),
+        ):
+            self.agent.chat(asked)
+        self.assertEqual(model.call_count, 2)
+        self.assertNotIn("tools", model.call_args_list[1].kwargs)  # the second request is a plain one
+        self.assertEqual(model.call_args_list[1].kwargs["messages"][-1], {"role": "user", "content": asked})
+        self.assertEqual(self.searched, [cleaned])  # the model's own cleaned question
+        self.assertIn("second request", self.agent.last_tool_call["note"])
+        self.assertTrue(self.agent.last_tool_call["called_by_model"])
+
+    def test_model_is_not_asked_again_when_there_is_nothing_to_clean(self):
+        _, model = self.chat("how to prevent heart attack", tool_reply("prevent heart attack"))
+        self.assertEqual(model.call_count, 1)
+        self.assertEqual(self.searched, ["how to prevent heart attack"])
+
+    def test_ollama_failure_still_searches_the_cleaned_question(self):
         with (
             patch("main_chat.ollama.chat", side_effect=ConnectionError("Ollama is not running")),
             patch.object(self.agent, "classify_intent", return_value="NEW_RESEARCH"),
             patch("builtins.print"),
         ):
             self.agent.chat(SPOKEN)
-        self.assertEqual(self.searched, [SPOKEN])
+        self.assertEqual(self.searched, [CLEAN])
 
     def test_more_papers_searches_the_last_topic_again(self):
         topic = "How do quantum computers deal with errors?"

@@ -73,10 +73,22 @@ Call exactly one tool, once.
 - Call research when the user asks a question or names a topic. For the question, copy the user's message word for word. Remove only filler words such as umm, uh, like, and you know. Do not shorten it, reword it, or add anything.
 Do not answer the question yourself."""
 
+# When the question in the model's tool call cannot be used, the model is asked once more, in a
+# plain request, only to clean the question (_model_cleaned_question).
+CLEAN_QUESTION_PROMPT = """You clean up a question that someone said out loud.
+Rewrite the question without its filler words: um, umm, uh, hmm, like, you know, I mean, so, okay, well.
+Keep every other word exactly as it is, in the same order. Do not shorten the question, do not add words, and do not answer it.
+Reply with the cleaned question only."""
+
 # Filler words and phrases of spoken questions. The model may remove these from the user's
 # message, and nothing else (see _is_faithful_copy).
 FILLER_WORDS = frozenset("um umm uh uhh er hm hmm ah oh like so well okay ok actually basically really just yeah".split())
 FILLER_PHRASES = ("you know", "i mean", "kind of", "sort of")
+# Hesitation sounds are removed from a question wherever they are. The other filler words
+# are removed only where they are set off from the sentence (see _without_fillers).
+HESITATION_WORDS = frozenset("um umm uh uhh er erm hm hmm ah oh".split())
+# A filler word right before one of these opens a question: "so how do ...", "well can ...".
+QUESTION_STARTS = frozenset("how what why when where which who can could is are do does did will would should".split())
 
 # Words that cannot name a research subject on their own: function words, filler words,
 # the words people use to ask for papers ("find me five more papers"), everyday words of
@@ -572,16 +584,54 @@ Do not list new papers."""
 
     @staticmethod
     def _without_fillers(text):
-        """A message without spoken filler words: "uh, so, like, can AI, you know, prove theorems?" -> "can AI, prove theorems?".
+        """A spoken question without its filler words. Nothing else is changed.
 
-        The model reads this version. With the fillers left in, it often cannot say what a message is about.
+        "so, uh, how can phones, like, train a model without, um, sharing data?" becomes
+        "how can phones train a model without sharing data?".
+
+        - A hesitation sound ("um", "uh", "hmm") is removed wherever it is.
+        - Another filler ("like", "so", "you know", "actually") is removed only where it is
+          set off from the sentence: by commas on both sides, or in the run of fillers that
+          opens the message. So "apps like Netflix" and "do you know" keep their words.
         """
-        text = str(text)
-        for phrase in FILLER_PHRASES:
-            text = re.sub(rf"\b{phrase}\b", " ", text, flags=re.I)
-        text = " ".join(word for word in text.split() if word.lower().strip(",.!?;:") not in FILLER_WORDS)
-        text = re.sub(r",(?:\s*,)+", ",", re.sub(r"\s+([,.!?])", r"\1", text))
-        return re.sub(r"^[\s,.;:]+", "", text).strip()
+        tokens = str(text).split()
+
+        def core(token):
+            return re.sub(r"(.)\1{2,}", r"\1\1", token.strip(",.!?;:").lower())  # "ummm" counts as "umm"
+
+        def filler_at(i):
+            """The filler at position i as (word, width), or (None, 1). "you know" is two tokens wide."""
+            if i + 1 < len(tokens) and tokens[i].isalpha() and f"{core(tokens[i])} {core(tokens[i + 1])}" in FILLER_PHRASES:
+                return f"{core(tokens[i])} {core(tokens[i + 1])}", 2
+            word = core(tokens[i])
+            return (word, 1) if word in FILLER_WORDS or word in HESITATION_WORDS else (None, 1)
+
+        kept, removed_before, i = [], False, 0
+        while i < len(tokens):
+            word, width = filler_at(i)
+            last, after = tokens[i + width - 1], i + width
+            if word is None:
+                remove = False
+            elif word in HESITATION_WORDS:
+                remove = True
+            elif not kept:  # the run of fillers that opens the message: "umm so like, how ..."
+                next_is_filler = after < len(tokens) and filler_at(after)[0] is not None
+                next_opens_question = after < len(tokens) and core(tokens[after]) in QUESTION_STARTS
+                remove = last.endswith(",") or next_is_filler or next_opens_question
+            else:           # inside the sentence: only a filler that is set off on both sides
+                set_off_before = kept[-1].endswith(",") or removed_before
+                set_off_after = last[-1] in ",.!?" or after == len(tokens)
+                remove = set_off_before and set_off_after
+            if remove:
+                if kept:
+                    kept[-1] = kept[-1].rstrip(",")  # the comma belonged to the filler
+                    if last[-1] in ".!?" and kept[-1][-1] not in ".!?":
+                        kept[-1] += last[-1]  # "is it, like?" keeps its question mark
+            else:
+                kept.extend(tokens[i:after])
+            removed_before = remove
+            i = after
+        return " ".join(kept)
 
     @staticmethod
     def _stem(word):
@@ -753,6 +803,14 @@ Do not list new papers."""
             pass  # the search still runs, on the user's own words
         return None
 
+    def _model_cleaned_question(self, source):
+        """Ask the model, in a plain request, to rewrite a spoken question without its filler words.
+
+        Returns its answer, or "" when Ollama cannot be reached. The caller checks the answer
+        with _is_faithful_copy before using it.
+        """
+        return self._short_answer(CLEAN_QUESTION_PROMPT, source, 160).strip().strip('"“”').strip()
+
     @staticmethod
     def _named_paper(text):
         """The one paper a message names outright, or None.
@@ -843,7 +901,9 @@ Do not list new papers."""
         proposed = self._model_tool_call(source)
         model_name, model_arguments = proposed if proposed else (None, {})
 
-        name, arguments, reason = "research", {"question": source}, "the message is a question or a topic"
+        # The last resort for the question: LitScout removes the filler words itself, and nothing else.
+        cleaned = self._without_fillers(source) or source
+        name, arguments, reason = "research", {"question": cleaned}, "the message is a question or a topic"
         if named:
             name, arguments, reason = "find_paper", {"reference": named}, "the message names one paper"
         elif not reused:
@@ -862,17 +922,33 @@ Do not list new papers."""
                 if candidates:
                     reason = "no arXiv paper has exactly that title"
 
+        # The question to search is the user's own words without the filler words. The model
+        # cleans it: in its tool call, or, when that version dropped or changed other words,
+        # in a second, plain request. Each version is used only if it is a faithful copy.
+        cleaned_by = "LitScout"
+        if name == "research":
+            candidate = model_arguments.get("question") if model_name == "research" else None
+            if self._is_faithful_copy(candidate, source):
+                arguments, cleaned_by = {"question": candidate.strip()}, "the tool call"
+            elif cleaned != source:
+                again = self._model_cleaned_question(source)
+                if self._is_faithful_copy(again, source):
+                    arguments, cleaned_by = {"question": again}, "a second request"
+            # The model sometimes leaves a filler in ("how do chatbots, like, look up ..."),
+            # so its version gets the same cleanup. This removes fillers and nothing else.
+            arguments = {"question": self._without_fillers(arguments["question"]) or arguments["question"]}
+
         note = ""
         if model_name is None:
             note = "LitScout ran the tool itself, because the model did not call one."
         elif model_name != name:
             note = f"The model called {model_name}. LitScout used {name}, because {reason}."
-        elif name == "research":
-            candidate = model_arguments.get("question")
-            if self._is_faithful_copy(candidate, source):
-                arguments = {"question": candidate.strip()}
+        elif name == "research" and cleaned_by == "a second request":
+            note = "The model cleaned the question in a second request, because its tool call changed other words."
+        elif name == "research" and cleaned_by == "LitScout":
+            if cleaned != source:
+                note = "LitScout removed the filler words itself, because the model's versions changed other words too."
             else:
-                # The model changed the question, so the user's own words are searched.
                 note = "LitScout searched the user's own words, because the model's version changed them."
         text = f"{name}({', '.join(f'{key}={json.dumps(value, ensure_ascii=False)}' for key, value in arguments.items())})"
         self.last_tool_call = {"name": name, "arguments": arguments, "text": text, "called_by_model": model_name == name,

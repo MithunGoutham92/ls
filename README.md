@@ -4,6 +4,9 @@ LitScout is a literature-review assistant. A researcher can enter a research que
 
 LitScout runs its LLM calls locally with Ollama and the `llama3.2` model. This keeps model use consistent across teammates and means the model runs on the user's computer. An internet connection is still required to retrieve papers from arXiv and to install/download the model and project dependencies.
 
+[![Watch the video](https://youtube.com)](https://www.youtube.com/watch?v=qTRTC9entlE)
+
+
 ## Contents
 
 - [What LitScout does](#what-litscout-does)
@@ -193,22 +196,26 @@ The terminal prints `Local URL: http://localhost:8501`, and the page opens in yo
 - Keep the terminal window open while you use the page. It also shows the progress of each search.
 - To stop LitScout, press **Ctrl+C** in the terminal.
 
-**2. Look at the page.** It has three parts.
+**2. Look at the page.** Two boxes fill the window, and the settings are in a sidebar.
 
-- **The chat**, on the left, with a box at the bottom to type in.
-- **Research library**, on the right. Every paper LitScout finds is kept here.
+- **The chat**, in the left box. You type in the input box at the bottom of it.
+- **Research library**, in the right box. Every paper LitScout finds is kept here, with its details.
 - **Research settings**, in the sidebar: a **New conversation** button, a place to upload your own papers, and a **Context window** bar.
+
+Each box scrolls on its own, so the library stays where you left it while the chat moves on.
 
 **3. Search for papers.**
 
 1. The page asks: "Welcome to LitScout, Do you want to chat with me or search for ArXiv articles? (please type in Chat or Search)". Type `Search` and press Enter.
 2. The page asks: "What research question would you like me to use to find arXiv articles?" Type your question and press Enter.
-3. Wait 2 to 6 minutes. A box labeled **Tool call: research** shows that the search is running.
+3. Wait 2 to 6 minutes. A box labeled **Tool call: research** shows the search as it runs, in a few short lines: your question without its filler words, the step the search is on, the question in its cleaned-up form, the keywords it is searching arXiv for, and how many papers it has screened and found.
 4. Read the answer in the chat. It has a line that starts with **Tool call:**, a short answer written from the papers found, an **Overview across these papers**, and a hint about comparing papers.
-5. Open the papers in the **Research library** on the right. The ranked papers are listed there, not in the chat. Click a title to see the paper's arXiv link, why to read it, its task, data, method, and results with the abstract sentence behind each, a three-point summary, an explanation in plain English, and the abstract itself.
-6. Click **Download report** to save the whole report as a text file.
+5. Look at the top of the chat box. A list called **Papers you can ask about** now shows the ranked papers by number, and it stays there while the chat scrolls. Each title is a link to the paper on arXiv. Click the list's heading to fold it away or open it again.
+6. Open the papers in the **Research library** on the right. Click a title to see the paper's arXiv link, why to read it, its task, data, method, and results with the abstract sentence behind each, a three-point summary, an explanation in plain English, and the abstract itself.
+7. Click **How this search ran**, under the heading of a search, to see the question that was searched, the keywords, and how many papers were screened.
+8. Click **Download report** to save the whole report as a text file.
 
-**4. Ask about the papers.** After a search you can type questions in the chat. The answers are written from the abstracts of the papers found. Questions that name one paper by its number work best:
+**4. Ask about the papers.** After a search you can type questions in the chat. The answers are written from the abstracts of the papers found. Questions that name one paper by its number work best. The numbers are the ones in the list at the top of the chat box.
 
 ```text
 explain paper 2 in plain words
@@ -225,7 +232,7 @@ compare 1, 3
 
 LitScout answers with a table called "Paper comparison". It has one column for each paper and four rows: research question, method, data or setting, and reported finding. The cells are quotes from each paper's abstract, and the quoted sentences are listed again under the table.
 
-**6. Search again.** Type `Search Article` and press Enter. Then type the next question. Each search is added to the Research library, with the newest on top.
+**6. Search again.** Type `Search Article` and press Enter. Then type the next question. Each search is added to the Research library, with the newest on top. The list at the top of the chat box then shows the papers of the newest search, because those are the papers the chat answers about.
 
 **7. Look up one paper.** When the page is waiting for a research question (after `Search` or `Search Article`), you can send one paper instead: its title, its arXiv link, its arXiv ID, or its DOI.
 
