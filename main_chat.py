@@ -9,11 +9,203 @@ from llm.paper_comparison import compare_papers, comparison_hint, is_comparison_
 # Native tool calling for interactive conversation; deterministic reports for batch.
 
 MODEL = "llama3.2"
-TOOL_SCHEMAS = [{"type": "function", "function": {
-    "name": "research", "description": "Find and analyze up to five relevant academic papers, returning a detailed report.",
-    "parameters": {"type": "object", "properties": {
-        "question": {"type": "string"}}, "required": ["question"]}
-}}]
+
+# Context window: the most tokens the model can read and write in one call (Ollama's num_ctx).
+# llama3.2 allows up to 131,072. A call that sets no num_ctx gets Ollama's default, which is
+# 4,096 on a computer with less than 24 GiB of video memory. ARCHITECTURE.md has the details.
+ANSWER_NUM_CTX = 16384       # answer_from_memory: the question, the chosen papers, earlier messages
+CONTEXT_ALMOST_FULL = 0.8    # warn when a call used this share of its window
+CONTEXT_FULL = 0.9           # after Ollama cuts old messages, the prompt still fills about 95% of the window
+
+
+def context_usage(response, limit, label):
+    """How much of the context window one model call used.
+
+    Ollama returns two counts with every reply: prompt_eval_count (tokens the model read)
+    and eval_count (tokens it wrote). limit is the num_ctx the call was made with.
+    """
+    read = response.get("prompt_eval_count") or 0
+    written = response.get("eval_count") or 0
+    return {"label": label, "read": read, "written": written, "used": read + written, "limit": limit}
+
+
+def context_warning(usage):
+    """What to tell the user about the context window: (level, text).
+
+    level is "full", "almost", or "" (no warning). Ollama gives no error when a
+    conversation is too long: it cuts the oldest messages and answers anyway. The only
+    sign is the token count, so the warning is worked out from it.
+    """
+    if not usage or not usage.get("limit"):
+        return "", ""
+    if usage["used"] >= usage["limit"] or usage["read"] >= CONTEXT_FULL * usage["limit"]:
+        return "full", ("The context window is full. The oldest messages are being cut off, so LitScout "
+                        "no longer sees the start of this conversation. Please start a new conversation.")
+    if usage["used"] >= CONTEXT_ALMOST_FULL * usage["limit"]:
+        return "almost", ("The context window is almost full. When it is full, the oldest messages are "
+                          "cut off and LitScout forgets them. Please start a new conversation soon.")
+    return "", ""
+
+
+# The two tools the model can call. The model picks the function and writes its arguments;
+# LitScout checks the call (plan_tool_call) and then runs it (run_tool_call).
+#   research:   a question or a topic -> a ranked list of papers
+#   find_paper: one paper's title, arXiv link, arXiv ID, or DOI -> that one paper
+TOOL_SCHEMAS = [
+    {"type": "function", "function": {
+        "name": "research",
+        "description": "Search arXiv for papers on a research question or a topic, and rank the best ones. Use this when the user asks a question or names a topic.",
+        "parameters": {"type": "object", "properties": {
+            "question": {"type": "string", "description": "The user's message, copied word for word, with only filler words (umm, uh, like, you know) removed."}},
+            "required": ["question"]}
+    }},
+    {"type": "function", "function": {
+        "name": "find_paper",
+        "description": "Look up one specific paper on arXiv. Use this only when the user gives the title of a paper, an arXiv link, an arXiv ID, or a DOI.",
+        "parameters": {"type": "object", "properties": {
+            "reference": {"type": "string", "description": "The paper's title, arXiv link, arXiv ID, or DOI, copied from the user's message."}},
+            "required": ["reference"]}
+    }},
+]
+TOOL_PROMPT = """You are LitScout, an assistant that finds academic papers on arXiv.
+Call exactly one tool, once.
+- Call find_paper when the user gives one specific paper: its title, an arXiv link, an arXiv ID, or a DOI. Copy that title, link, ID, or DOI as the reference.
+- Call research when the user asks a question or names a topic. For the question, copy the user's message word for word. Remove only filler words such as umm, uh, like, and you know. Do not shorten it, reword it, or add anything.
+Do not answer the question yourself."""
+
+# Filler words and phrases of spoken questions. The model may remove these from the user's
+# message, and nothing else (see _is_faithful_copy).
+FILLER_WORDS = frozenset("um umm uh uhh er hm hmm ah oh like so well okay ok actually basically really just yeah".split())
+FILLER_PHRASES = ("you know", "i mean", "kind of", "sort of")
+
+# Words that cannot name a research subject on their own: function words, filler words,
+# the words people use to ask for papers ("find me five more papers"), and everyday words
+# of greetings and small talk ("good afternoon", "how does this work"). A message made only
+# of these words names no topic. See _search_text and classify_intent.
+NOT_SUBJECT_WORDS = FILLER_WORDS | frozenset("""
+a an the and or but nor so yet if of in on at to by for from with into onto about over under between among
+is am are was were be been being do does did doing done has have had having
+can could should would will shall may might must
+not no don doesn didn isn aren wasn weren won wouldn shouldn couldn haven hasn hadn
+i me my we us our you your he him his she her it its they them their this that these those there here
+what which who whom whose when where why how also than then too very just any all each every both either one out off up
+find search look looking show give get recommend suggest provide want need know tell help please go
+paper papers essay essays article articles study studies literature publication publications research
+topic subject more some new another other few several again change switch
+hi hey hello kind sort stuff thing things whatever
+thanks thank great nice cool awesome now heard guess mean
+two three four five six seven eight nine ten
+topics subjects question questions ask asking answer something anything everything nothing
+good morning afternoon evening night day today tonight bye goodbye see later soon meet welcome sorry
+yes yeah yep yup nope sure alright lol haha wow oops cheers thx ty pls plz perfect sounds fine yo sup hiya howdy
+work works use using made built created name real able doing going feeling exactly vs versus
+test testing let lets start started ready think interesting
+""".split())
+# A text that starts with one of these words is a question or a request, not a paper's title.
+NOT_TITLE_STARTS = FILLER_WORDS | frozenset("""
+how what why when where which who whom whose can could does do did is are was were should would will
+tell explain describe find search show give recommend suggest get look i i'm im my we please papers paper
+hi hello hey thanks thank great
+""".split())
+
+# A DOI, with or without "https://doi.org/" in front.
+DOI_PATTERN = r"(?:https?://(?:dx\.)?doi\.org/)?10\.\d{4,9}/\S+"
+
+# ---- Patterns for classify_intent and is_small_talk. Each is matched against the message in lowercase.
+
+# Greetings, thanks, and short reactions. The whole message must be made of these: "hi", "cool, thanks", "ok great".
+SMALL_TALK_WORD = (r"(?:thank(?:s| you)(?: so much| very much| a lot)?(?:[, ]+i (?:really )?appreciate (?:it|that))?|many thanks|thx"
+                   r"|(?:hi|hello|hey)(?: there)?|good (?:morning|afternoon|evening|night)|bye|goodbye|ok(?:ay)?|great|awesome|perfect"
+                   r"|got it|understood|nice|cool|sounds good|i see|(?:that )?makes sense|no worries)")
+SMALL_TALK_PATTERN = rf"{SMALL_TALK_WORD}(?:[,.!\s]+{SMALL_TALK_WORD})*[.!?\s]*"
+# A question about LitScout itself: "who are you?", "what can you do?", "how are you?".
+# It counts as small talk only when the message names no research subject.
+ABOUT_LITSCOUT_PATTERN = (r"\b(?:who|what)\s+(?:are|r)\s+(?:you|u)\b|\bwhat\s+(?:can|do|could)\s+(?:you|u)\s+do\b"
+                          r"|\bwho\s+(?:made|built|created|trained|developed)\s+(?:you|u)\b|\byour\s+name\b|\bhow\s+(?:are|r)\s+(?:you|u)\b")
+# "are you a bot?", "are you an AI?", "are you a real person?" The whole message must match.
+ARE_YOU_PATTERN = r"(?:so\s+)?are\s+(?:you|u)\s+(?:an?\s+)?(?:real\s+)?(?:bot|robot|ai|human|person|machine|program|computer|chatbot|chatgpt|llm|model|there)[.!?\s]*"
+
+PAPERS_NOUN = r"(?:papers|essays|articles|studies|publications|literature|preprints)"
+ONE_PAPER = r"(?:a|an|one|another)\s+(?:paper|essay|article|study)"
+# Words that may stand between the verb and the noun: "find me five more papers", "get the latest review articles".
+BETWEEN_WORDS = (r"(?:me|us|up|out|some|more|other|new|newer|another|additional|similar|recent|good|relevant|related|any|all|few|couple|several"
+                 r"|a|of|the|latest|newest|best|top|most|key|important|interesting|\d+|one|two|three|four|five|six|seven|eight|nine|ten"
+                 r"|academic|scientific|research|review|survey|peer-reviewed|arxiv)")
+# "I want to change my research topic", "let's switch topics", "new topic: ..."
+CHANGE_TOPIC_PATTERN = (r"\b(?:change|changing|switch|switching|move|moving)\b.{0,40}\b(?:topics?|subjects?)\b"
+                        r"|\b(?:new|different|another|next)\s+(?:research\s+)?(?:topic|subject)\b")
+# "find me some papers", "search for studies on ...", "looking for recent papers", "get me an article"
+FIND_PAPERS_PATTERN = rf"\b(?:find|search(?:\s+for)?|look(?:ing)?\s+for|look\s+up|retrieve|fetch|get)\s+(?:{BETWEEN_WORDS}\s+){{0,6}}(?:{PAPERS_NOUN}|{ONE_PAPER})\b"
+# The message starts with "search" or "look up": "search for quantum annealing", "ok, now look up graph neural networks"
+SEARCH_FIRST_PATTERN = (r"^\W*(?:(?:ok(?:ay)?|great|thanks|thank\s+you|cool|nice|now|so|and|also|then|please|can\s+you|could\s+you|would\s+you|will\s+you)\b\W*)*"
+                        r"(?:search|look\s+up)\b")
+# "more papers", "any other studies". Not "the other papers": those are the ones on screen.
+MORE_PAPERS_PATTERN = rf"(?<!\bthe\s)\b(?:more|other|additional|newer|similar)\s+{PAPERS_NOUN}\b"
+# "papers about ...", "literature on ...", "research on ...", "a paper on ..."
+PAPERS_ON_PATTERN = (rf"\b(?:{PAPERS_NOUN}|research)\s+(?:about|on|regarding|concerning|related\s+to|covering|dealing\s+with)\b"
+                     rf"|\b{ONE_PAPER}\s+(?:about|on|regarding)\b")
+# "don't search", "without searching"
+NO_SEARCH_PATTERN = r"\b(?:do\s+not|don['’]?t|without|no\s+need\s+to|stop)\s+(?:find|search|retriev|look)"
+# A paper named by its rank: "paper 2", "the second paper", "the last article"
+RANK_PATTERN = r"\b(?:essay|paper|article|study)\s*#?\s*\d+\b|\b(?:first|second|third|fourth|fifth|last)\s+(?:essay|paper|article|study)\b"
+# Words that point at the papers on screen or at an earlier answer:
+# "these papers", "which one", "the authors", "any of them", "that approach", "you said"
+PAPER_WORDS = r"(?:papers?|essays?|articles?|studies|authors?|abstracts?|titles?|links?)"
+POINTS_AT_PAPERS_PATTERN = (
+    rf"\b(?:these|those|both|all|each|every|which|whose)\s+(?:\w+\s+){{0,2}}?(?:{PAPER_WORDS}|ones?)\b"
+    rf"|\bthe\s+(?:(?:first|second|third|fourth|fifth|last|other|same|two|three|four|five|listed|above|ranked|recommended)\s+)?(?:{PAPER_WORDS}|list|ranking)\b(?!\s+(?:about|on|regarding)\b)"
+    r"|\b(?:this|that)\s+(?:paper|essay|article|study|one|list|ranking|answer|explanation|summary|research|work|approach|method|technique|result|finding|claim|idea|topic|field|area)\b"
+    r"|\b(?:first|second|third|fourth|fifth|last|other)\s+(?:one|two|three)\b"
+    r"|\bof\s+(?:them|these|those)\b|\b(?:rank|sort|order|list|group)\s+them\b"
+    r"|\byou\s+(?:just\s+)?(?:said|mentioned|showed|listed|found|recommended|gave|wrote|meant?)\b"
+    r"|\byour\s+(?:last\s+|previous\s+)?(?:answer|explanation|summary|list|ranking|recommendations?|reply|response)\b")
+
+# ---- The two prompts of the model step of classify_intent (_same_topic_or_new).
+# They are used only after a search, for a message that none of the patterns above decides.
+
+# First question: is the message about the current topic, about a new subject, or small talk?
+SAME_TOPIC_PROMPT = """You sort one message from a student who is using LitScout, an assistant that finds academic papers.
+LitScout has already found papers on the current topic. Answer with exactly one word: SAME, NEW, or CHAT.
+
+SAME: the message is about the current topic or about the papers found. This includes short questions that only make sense after the earlier answers, such as "why is that important?" or "can you explain that more simply?".
+NEW: the message asks about a subject that is different from the current topic.
+CHAT: a greeting, thanks, a reaction such as "ok great" or "that makes sense", or a question about the assistant.
+
+A message that names no subject of its own is SAME. It is NEW only when it names a different subject.
+
+Examples, when the current topic is "how do bees find flowers":
+"what are the main limitations?" -> SAME
+"is this practical yet?" -> SAME
+"what does that mean?" -> SAME
+"which approach works best?" -> SAME
+"how do bees see color?" -> SAME
+"how do volcanoes erupt?" -> NEW
+"tell me about deep learning for speech" -> NEW
+"my teacher wants me to study black holes" -> NEW
+"that makes sense" -> CHAT
+"perfect, thanks" -> CHAT
+
+Do not answer the message itself. Answer only SAME, NEW, or CHAT."""
+
+# Second question, asked only after the answer NEW: which subject does the message name?
+SUBJECT_PROMPT = """You read one message from a student who is talking with an assistant that finds academic papers.
+Write the research subject that the message itself names, in a few words copied from the message.
+If the message names no subject of its own, write NONE. A message names no subject when it only points at something said earlier (it, that, this, they, the papers) or asks a general question such as "what are the limitations?", or when it is a greeting, thanks, or a reaction.
+
+Examples:
+"how do volcanoes erupt?" -> volcanoes erupt
+"tell me about deep learning for speech" -> deep learning for speech
+"my teacher wants me to study black holes" -> black holes
+"can dogs smell cancer?" -> dogs smell cancer
+"is solar power cheaper than coal?" -> solar power and coal
+"what are the main limitations?" -> NONE
+"is this practical yet?" -> NONE
+"what does that mean?" -> NONE
+"which approach works best?" -> NONE
+"ok great" -> NONE
+
+Write only the subject or NONE."""
+
 SYSTEM_PROMPT = """
 You are an intent classifier for an academic research
 assistant called LitScout.
@@ -105,26 +297,121 @@ Do not explain your classification.
 
 def load_dependencies():
     global ollama, run, format_report, _read_requests, TOP_N, AUDIENCE, grade_papers, extract, summarize, explain, add_topic_overview
+    global parse_arxiv_id, fetch_paper, search_by_title, same_key
     import ollama
     from research_pipeline import (run, format_report, _read_requests, TOP_N, AUDIENCE, grade_papers, extract, summarize, explain, add_topic_overview)
+    from llm.arxiv_api import parse_arxiv_id, fetch_paper, search_by_title
+    from llm.verifier import same_key
+
+
+def format_lookup(report, markdown=False):
+    """The reply for a one-paper lookup: the paper, or why it was not found.
+
+    A lookup has one paper at most, so there is no overview across papers and no offer
+    to compare. markdown=True gives the web page's layout; the default is plain text.
+    """
+    lookup = report.get("lookup") or {}
+    papers = report.get("ranking") or []
+    label = (lambda text: f"**{text}**") if markdown else (lambda text: text)
+    blocks = []
+    if not papers:
+        blocks.append(lookup.get("message") or "The paper could not be found on arXiv.")
+        if lookup.get("closest"):
+            blocks.append("\n".join([label("The closest titles on arXiv are:")]
+                                    + [f"- {paper['title']} ({paper['link']})" for paper in lookup["closest"]]))
+            blocks.append("To look one of them up, send its link.")
+    else:
+        paper = papers[0]
+        blocks.append(f"{label('Found on arXiv:')} {paper.get('title', 'Untitled paper')}")
+        blocks.append(str(paper.get("link", "")))
+        if paper.get("explanation"):
+            blocks.append(f"{label('In plain English:')} {paper['explanation']}")
+        if paper.get("quote"):
+            blocks.append(f"{label('From the abstract:')} \"{paper['quote']}\"")
+        if paper.get("summary"):
+            blocks.append(f"{label('Summary:')}\n{paper['summary']}")
+        details = paper.get("details")
+        if isinstance(details, dict):
+            lines = [label("Key details:")]
+            for key in ("task", "data", "method", "results"):
+                item = details.get(key)
+                if isinstance(item, dict) and item.get("value"):
+                    lines.append(f"- {key.capitalize()}: {item['value']}" + (f' Evidence: "{item["quote"]}"' if item.get("quote") else ""))
+            blocks.append("\n".join(lines))
+    if report.get("warnings"):
+        blocks.append("\n".join([label("Warnings:")] + ["- " + warning for warning in report["warnings"]]))
+    if markdown:
+        return "\n\n".join(blocks)
+    return "\n".join(["LitScout", "", f"You asked: {report.get('original_question', '')}", ""] + blocks)
+
+
+def report_text(report):
+    """The text of a report: a one-paper lookup or a ranked search."""
+    return format_lookup(report) if report.get("kind") == "paper_lookup" else format_report(report)
 
 
 class LitScout:
     def __init__(self):
         load_dependencies()
         self.messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-        self.tools = {"research": self.research}
+        self.tools = {"research": self.research, "find_paper": self.find_paper}
         self.latest_report = None
         self.research_history = []
         self.last_research_question = ""
+        self.last_tool_call = None
+        self.last_context = None  # context_usage() of the last answer; the web page shows it
 
-    def research(self, question: str) -> str:
+    def research(self, question: str) -> dict:
         return run(question)
+
+    def find_paper(self, reference: str) -> dict:
+        """Look up one paper on arXiv by its DOI, link, arXiv ID, or exact title.
+
+        Returns a report with that one paper, or with no paper and the reason. Nothing is
+        searched or ranked, so the report has no overview and nothing to compare.
+        """
+        reference = str(reference).strip()
+        paper, closest, warnings = None, [], []
+        status, message = "not_found", ""
+        try:
+            doi = re.sub(r"^doi:\s*", "", reference, flags=re.I)
+            arxiv_id = parse_arxiv_id(doi)
+            if arxiv_id:
+                paper = fetch_paper(arxiv_id)
+                message = "No paper exists on arXiv with this DOI, link, or ID."
+            elif re.fullmatch(DOI_PATTERN, doi, re.I):
+                message = "This is not an arXiv DOI, so the paper cannot be looked up on arXiv."
+            else:
+                # A title must match arXiv's title exactly; capitals, accents, punctuation and spaces do not count.
+                found = search_by_title(reference, max_results=25)
+                paper = next((item for item in found if same_key(item["title"]) == same_key(reference)), None)
+                closest = [] if paper else found[:3]
+                message = "No arXiv paper has exactly this title."
+        except (ConnectionError, ValueError) as error:
+            status, message = "unchecked", f"arXiv could not be asked, so the paper could not be looked up. {error}"
+        if paper:
+            status, message = "found", ""
+            paper = dict(paper, source="user", rank=1, reason="You asked for this paper.")
+            for key, function in (("details", extract), ("summary", summarize)):
+                try:
+                    paper[key] = function(paper["paper_text"])
+                except Exception as error:
+                    warnings.append(f"{key.capitalize()} failed ({error}).")
+            try:
+                paper.update(explain(paper["paper_text"], AUDIENCE))
+            except Exception as error:
+                warnings.append(f"Explanation failed ({error}).")
+        return {"kind": "paper_lookup", "original_question": reference, "clarified_question": reference,
+                "is_clear": True, "note": "", "queries": [], "citation_checks": [],
+                "ranking": [paper] if paper else [], "warnings": warnings, "topic_overview": None,
+                "lookup": {"reference": reference, "status": status, "message": message,
+                           "closest": [{"title": item["title"], "link": item["link"]} for item in closest]}}
 
     def remember_report(self, report):
         self.latest_report = report
         self.research_history.append(report)
-        self.last_research_question = report.get("original_question", "")
+        # A report made through a tool call also records the question the tool searched for.
+        self.last_research_question = report.get("search_question") or report.get("original_question", "")
 
     def _reply(self, content):
         self.messages.append({"role": "assistant", "content": content})
@@ -164,7 +451,8 @@ Explain in detail using the abstract and extracted information by default. Full 
 Do not invent papers, citations, URLs, authors or results. Distinguish abstract evidence from interpretation.
 For a single explicitly selected paper, write the explanation body only; Python adds the exact rank and title.
 Do not list new papers."""
-        response = ollama.chat(model=MODEL, messages=[{"role":"system", "content":prompt}, *history, {"role":"user", "content":json.dumps(context, ensure_ascii=False, default=str)}], options={"temperature":0,"num_ctx":16384})
+        response = ollama.chat(model=MODEL, messages=[{"role":"system", "content":prompt}, *history, {"role":"user", "content":json.dumps(context, ensure_ascii=False, default=str)}], options={"temperature":0,"num_ctx":ANSWER_NUM_CTX})
+        self.last_context = context_usage(response, ANSWER_NUM_CTX, "answer from the papers")
         content = response["message"]["content"]
         if len(ranks) == 1:
             n = ranks[0]
@@ -189,29 +477,96 @@ Do not list new papers."""
     def _finish_research(self, report, *, offer_comparison=False):
         self.remember_report(report)
         # The deterministic report is the only paper list shown to the user.
-        output = format_report(report)
-        hint = comparison_hint(len(report.get("ranking", []))) if offer_comparison else ""
+        output = report_text(report)
+        # Comparing is offered only for a ranked list of two or more papers, never for a one-paper lookup.
+        hint = comparison_hint(len(report.get("ranking", []))) if offer_comparison and report.get("kind") != "paper_lookup" else ""
         return self._reply(f"{output}\n\n{hint}" if hint else output)
 
     def classify_intent(self, question):
+        """Which way one message goes: NEW_RESEARCH, FOLLOW_UP, or GENERAL_CHAT.
+
+        The first rule that matches decides. The model is asked only after a search
+        has found papers, and only when no rule matches (rule 9).
+        """
         q = question.strip().lower()
-        if self.requested_ranks(question) and re.search(r"\b(?:explain|describe|summarize|compare|tell me|show me)\b", q) and not re.search(r"\b(?:find|search|retrieve|new topic|change topic|switch topic)\b", q):
-            return "FOLLOW_UP"
-        if re.search(r"\b(?:change|changing|switch|switching)\b.{0,40}\b(?:topic|subject)\b|\b(?:new|different|another)\s+(?:research\s+)?topic\b|\b(?:find|search|retrieve|look for|recommend|suggest|show|give|provide)\b.{0,100}\b(?:papers?|essays?|articles?|studies|literature|publications?)\b", q) and not re.search(r"\b(?:do not|don't|without)\s+(?:find|search|retrieve|look for)\b", q):
+        papers = (self.latest_report or {}).get("ranking") or []
+        may_search = not re.search(NO_SEARCH_PATTERN, q)
+        # 1. The message asks for a search in so many words: "find me papers ...", "change my topic to ...".
+        if may_search and (re.search(CHANGE_TOPIC_PATTERN, q) or re.search(FIND_PAPERS_PATTERN, q)):
             return "NEW_RESEARCH"
-        if re.search(r"\b(?:essay|paper|article|study)\s*#?\s*\d+\b|\b(?:first|second|third|fourth|fifth|last)\s+(?:essay|paper|article|study)\b", q):
+        # 2. It names a paper by rank: "paper 2", "the second paper".
+        if self.requested_ranks(question) or re.search(RANK_PATTERN, q):
             return "FOLLOW_UP"
-        if re.fullmatch(r"(?:thank(?:s| you)(?: so much| very much| a lot)?(?:[, ]+i (?:really )?appreciate (?:it|that))?|many thanks|hi|hello|hey|good morning|good evening|bye|goodbye|ok(?:ay)?|great|awesome|got it|understood|nice|cool)[.!?\s]*", q):
+        # 3. It starts with "search" or "look up", or it asks for more papers.
+        if may_search and (re.search(SEARCH_FIRST_PATTERN, q) or re.search(MORE_PAPERS_PATTERN, q)):
+            return "NEW_RESEARCH"
+        # 4. A greeting, thanks, or a question about LitScout.
+        if self.is_small_talk(question):
             return "GENERAL_CHAT"
-        if self.latest_report is None and re.match(r"(?:how|what|why|which|when|where|explain|tell me about|i want to learn)\b", q) and not re.search(r"\b(?:you|your|litscout)\b", q):
+        # 5. No papers yet, so there is nothing to follow up on: a message that names a subject is a search.
+        if not papers:
+            return "NEW_RESEARCH" if may_search and self._subject_words(question) else "GENERAL_CHAT"
+        # 6. "don't search": answer from the papers on screen.
+        if not may_search:
+            return "FOLLOW_UP"
+        # 7. It points at the papers on screen or at an earlier answer: "these papers", "which one", "you said".
+        if re.search(POINTS_AT_PAPERS_PATTERN, q):
+            return "FOLLOW_UP"
+        # 8. "papers about ...", "literature on ...".
+        if re.search(PAPERS_ON_PATTERN, q):
             return "NEW_RESEARCH"
-        prompt = """Return exactly NEW_RESEARCH, FOLLOW_UP or GENERAL_CHAT. NEW_RESEARCH: substantive academic question without existing research, new subject, or request for literature. FOLLOW_UP: explanation or comparison of current evidence or continuation of current topic. GENERAL_CHAT: greetings, gratitude, casual conversation or questions about the assistant. A new subject is NEW_RESEARCH even without the words change topic. Do not answer the question."""
+        # 9. A question with none of these signs: the current topic, or a new one?
+        return self._same_topic_or_new(question)
+
+    @staticmethod
+    def _stem(word):
+        """A word without its ending, so "errors" and "error", or "predicting" and "prediction", count as one word."""
+        for ending in ("ations", "ation", "ings", "ing", "ions", "ion", "ers", "er", "ed", "es", "s", "e"):
+            if word.endswith(ending) and len(word) - len(ending) >= 4:
+                return word[:-len(ending)]
+        return word
+
+    def _new_subject_words(self, text):
+        """The words of a text that can name a subject and that the papers on screen do not use."""
+        report = self.latest_report or {}
+        parts = [self.last_research_question, report.get("original_question", ""), report.get("clarified_question", "")]
+        for paper in report.get("ranking") or []:
+            parts += [paper.get(key) or "" for key in ("title", "paper_text", "abstract", "summary", "explanation")]
+        seen = {self._stem(word) for word in re.findall(r"[a-z0-9]+", " ".join(map(str, parts)).lower())}
+        words = re.findall(r"[a-z0-9]+", re.sub(r"['’][a-z]*", "", str(text).lower()))  # "people's" -> "people"
+        return [word for word in words if len(word) > 1 and not word.isdigit()
+                and word not in NOT_SUBJECT_WORDS and self._stem(word) not in seen]
+
+    @staticmethod
+    def _short_answer(system, user, limit):
+        """One short ollama.chat() answer, or "" when Ollama cannot be reached."""
         try:
-            response = ollama.chat(model=MODEL, messages=[{"role":"system","content":prompt},{"role":"user","content":json.dumps({"current_topic":self.last_research_question,"recent_conversation": [{"role":m["role"],"content":m["content"][:600]} for m in self._history()[-4:]],"latest_question":question},ensure_ascii=False)}], options={"temperature":0})
-            label = response["message"]["content"].strip().upper().strip("` .\n")
+            response = ollama.chat(model=MODEL, messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                                   options={"temperature": 0, "num_predict": limit})
+            return response["message"]["content"].strip()
         except Exception:
-            label = ""
-        return label if label in {"NEW_RESEARCH","FOLLOW_UP","GENERAL_CHAT"} else ("FOLLOW_UP" if self.latest_report is not None else "NEW_RESEARCH")
+            return ""
+
+    def _same_topic_or_new(self, question):
+        """Rule 9 of classify_intent: the model step, for a message that no pattern decides.
+
+        A wrong new search costs minutes and replaces the papers on screen. So a search
+        starts only when three checks agree: the model says the message is about a
+        different subject, the model can name that subject, and the papers on screen
+        do not use the subject's words. In every other case the message is answered
+        from the papers (FOLLOW_UP), or it is small talk (GENERAL_CHAT).
+        """
+        titles = [f"{rank}. {paper.get('title', '')}" for rank, paper in enumerate((self.latest_report or {}).get("ranking") or [], 1)]
+        context = "\n".join([f"Current topic: {self.last_research_question}", "Papers found:", *titles, "", f"Message: {question}"])
+        answer = re.search(r"SAME|NEW|CHAT", self._short_answer(SAME_TOPIC_PROMPT, context, 8).upper())
+        answer = answer.group(0) if answer else "SAME"
+        if answer == "CHAT":
+            return "GENERAL_CHAT"
+        if answer == "NEW":
+            subject = self._short_answer(SUBJECT_PROMPT, f'"{question}" ->', 24)
+            if subject and not re.fullmatch(r"\W*none\W*", subject, re.I) and self._new_subject_words(subject):
+                return "NEW_RESEARCH"
+        return "FOLLOW_UP"
 
     def needs_research(self, question):
         return self.classify_intent(question) == "NEW_RESEARCH"
@@ -219,33 +574,248 @@ Do not list new papers."""
     def chat(self, question: str) -> str:
         if is_comparison_request(question):
             return self.compare_recommendations(question)
-        intent = self.classify_intent(question)
+        # A DOI, an arXiv link, or "the paper <title>" is a request to look that paper up.
+        intent = "NEW_RESEARCH" if self._named_paper(question) else self.classify_intent(question)
         self.messages.append({"role":"user","content":question})
         if intent != "NEW_RESEARCH":
             return self.answer_from_memory(question, intent)
-        # Ask for a standalone research question via native tool calling.
-        # Never display the model's speculative answer or execute multiple searches.
-        target = question
-        generic = re.fullmatch(r"(?:please\s+)?(?:find|search for|look for|recommend|show|give)(?:\s+me)?(?:\s+some|\s+more|\s+new)?\s+(?:papers|essays|articles|studies|literature)[.!?\s]*", question.lower().strip())
-        if generic and self.last_research_question:
-            target = self.last_research_question
-        elif generic:
+        # A new search goes through a tool call: the model calls research or find_paper,
+        # LitScout checks the call and runs it once. The report then goes straight to
+        # the user, so the model never rewrites the list of papers.
+        call = self.plan_tool_call(question)
+        if call is None:
             return self._reply("What research topic would you like me to search for?")
-        else:
-            # Keep explicit topic text authoritative rather than accepting a model rewrite.
-            target = re.sub(r"^.*?\b(?:change|switch)\s+(?:my\s+)?(?:research\s+)?topic\s+to\s+", "", target, flags=re.I)
-            target = re.sub(r"[.!?\s]+(?:please\s+)?(?:find|show|give|recommend)\s+me\s+(?:some\s+)?(?:papers|essays|articles|studies)[.!?\s]*$", "", target, flags=re.I)
-        try:
-            response = ollama.chat(model=MODEL, messages=[{"role":"system","content":"Call research once for the latest request. Preserve its subject."},{"role":"user","content":target}], tools=TOOL_SCHEMAS, options={"temperature":0})
-            calls = response["message"].get("tool_calls") or []
-        except Exception:
-            calls = []
-        # Python owns the topic and guarantees execution even if tool calling fails.
-        function = self.tools["research"] if any(c["function"]["name"] == "research" for c in calls) else self.research
+        print(f"[LitScout] Tool call: {call['text']}" + (f" ({call['note']})" if call["note"] else ""), flush=True)
+        previous = self.latest_report
         self.latest_report = None
-        self.last_research_question = target
-        report = function(target)
+        report = self.run_tool_call(call)
+        if report.get("kind") == "paper_lookup" and not report.get("ranking"):
+            self.latest_report = previous  # nothing was found, so the earlier papers stay available
+            return self._reply(report_text(report))
         return self._finish_research(report, offer_comparison=True)
+
+    # ---- Tool calling -------------------------------------------------------------
+    # plan_tool_call: the model picks the tool and writes its arguments; LitScout checks them.
+    # run_tool_call:  LitScout runs the tool once, through the self.tools list.
+
+    @staticmethod
+    def _subject_words(text):
+        """The words of a text that can name a research subject, cut to 5 letters so "errors" matches "error"."""
+        text = re.sub(r"['’][a-z]*", "", str(text).lower())  # "don't" -> "don", "people's" -> "people"
+        words = re.findall(r"[a-z0-9][a-z0-9-]+", text)
+        return {word[:5] for word in words if word not in NOT_SUBJECT_WORDS and not word.isdigit()}
+
+    @staticmethod
+    def _plain_words(text):
+        """The words of a text without filler words, for comparing two versions of a question."""
+        text = str(text).lower()
+        for phrase in FILLER_PHRASES:
+            text = re.sub(rf"\b{phrase}\b", " ", text)
+        words = re.findall(r"[a-z0-9]+(?:['’-][a-z0-9]+)*", text)
+        return {word for word in words if word not in FILLER_WORDS}
+
+    def _is_faithful_copy(self, candidate, source):
+        """True when the model's question is the user's text with only filler words removed.
+
+        The model may not shorten, reword, or add to what the user asked. A shortened
+        question changes what gets searched: "prevent heart attack" was cleaned into
+        "What is the cause of a heart attack?".
+        """
+        if not isinstance(candidate, str) or not candidate.strip():
+            return False
+        wanted = self._plain_words(source)
+        return bool(wanted) and self._plain_words(candidate) == wanted
+
+    def _search_text(self, question):
+        """What to search for, in the user's own words.
+
+        Returns (text, reused). When the message names no topic ("find me more papers"),
+        the text is the last topic and reused is True. With no last topic, the text is None.
+        The text is also None when the message asks to change topic and names no new one.
+        """
+        generic = re.fullmatch(r"(?:please\s+)?(?:find|search for|look for|recommend|show|give)(?:\s+me)?(?:\s+some|\s+more|\s+new)?\s+(?:papers|essays|articles|studies|literature)[.!?\s]*", question.lower().strip())
+        text = question
+        if not generic:
+            # Cut "change my topic to" from the front and "find me some papers" from the end.
+            text = re.sub(r"^.*?\b(?:change|switch)\s+(?:my\s+)?(?:research\s+)?topic\s+to\s+", "", text, flags=re.I)
+            text = re.sub(r"[.!?\s]+(?:please\s+)?(?:find|show|give|recommend)\s+me\s+(?:some\s+)?(?:papers|essays|articles|studies)[.!?\s]*$", "", text, flags=re.I)
+        if not generic and not self._subject_words(text) and re.search(CHANGE_TOPIC_PATTERN, question.lower()):
+            return None, True  # "let's change the topic" names no new topic, so the old one is not searched again
+        if generic or not self._subject_words(text):
+            return (self.last_research_question or None), True
+        return text, False
+
+    def _model_tool_call(self, source):
+        """Ask the model to call a tool for this text.
+
+        Returns (name, arguments) for its first call to a tool in self.tools, or None
+        when the model made no usable call or Ollama could not be reached.
+        """
+        try:
+            response = ollama.chat(
+                model=MODEL,
+                messages=[{"role": "system", "content": TOOL_PROMPT}, {"role": "user", "content": source}],
+                tools=TOOL_SCHEMAS,
+                # A tool call needs few tokens. The cap stops a reply that never ends.
+                options={"temperature": 0, "num_predict": 120},
+            )
+            for call in response["message"].get("tool_calls") or []:
+                name, arguments = call["function"]["name"], call["function"]["arguments"]
+                if isinstance(arguments, str):
+                    arguments = json.loads(arguments)
+                if name in self.tools and hasattr(arguments, "get"):
+                    return name, dict(arguments)  # only the first call is used: one search per message
+        except Exception:
+            pass  # the search still runs, on the user's own words
+        return None
+
+    @staticmethod
+    def _named_paper(text):
+        """The one paper a message names outright, or None.
+
+        Returns an arXiv DOI, link, or ID found in the message, or another publisher's DOI.
+        Failing that, a title given in double quotes, or after wording such as
+        "find the paper ..." or "paper titled ...".
+        """
+        text = str(text).strip()
+        for token in text.split():
+            token = token.strip("()[]<>\"'“”‘’.,;!?")
+            doi = re.sub(r"^doi:\s*", "", token, flags=re.I)
+            if parse_arxiv_id(doi) or re.fullmatch(DOI_PATTERN, doi, re.I):
+                return token
+        quoted = re.search(r"[\"“]([^\"”]+)[\"”]", text)
+        if quoted and len(quoted.group(1).split()) >= 2:
+            # Quotes mark a title when the message is about a paper, or is little more than the quote.
+            if re.search(r"\b(?:paper|article|titled?)\b", text, re.I) or len(quoted.group(1)) >= 0.8 * len(text):
+                return quoted.group(1).strip()
+        named = (re.search(r"\b(?:paper|article)\s+(?:titled|called|named|entitled)\s+(.+?)[.!?\s]*$", text, re.I)
+                 or re.search(r"^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:find|show|get|fetch|open|look\s+up|search\s+for|pull\s+up|give)"
+                              r"\s+(?:me\s+)?(?:the|this)\s+(?:paper|article)\s+(.+?)[.!?\s]*$", text, re.I))
+        if named and not re.match(r"(?:about|on|that|which|by|from|where|with|for|of|in)\b", named.group(1), re.I):
+            return named.group(1).strip("\"'“”‘’ ")
+        return None
+
+    @staticmethod
+    def _could_be_title(text):
+        """True when a text is not worded as a question or a request, so it may be a paper's title."""
+        words = str(text).split()
+        if not words or len(words) > 30 or str(text).rstrip().endswith("?"):
+            return False
+        return words[0].lower().strip(",.!:;") not in NOT_TITLE_STARTS
+
+    @staticmethod
+    def _exact_arxiv_title(text):
+        """The arXiv paper whose title is exactly this text, or None.
+
+        Capital letters, accents, punctuation and spaces do not count. None also when
+        arXiv cannot be reached: the message is then searched as a topic.
+        """
+        try:
+            wanted = same_key(text)
+            return next((paper for paper in search_by_title(text, max_results=25)
+                         if wanted and same_key(paper["title"]) == wanted), None)
+        except (ConnectionError, ValueError):
+            return None
+
+    @staticmethod
+    def is_small_talk(question):
+        """True for a greeting, thanks, or a question about LitScout itself: a message that needs no papers."""
+        q = str(question).strip().lower()
+        if re.fullmatch(SMALL_TALK_PATTERN, q) or re.fullmatch(ARE_YOU_PATTERN, q):
+            return True
+        # "what can you do?" is small talk. "what can you do about overfitting?" names a subject, so it is not.
+        return bool(re.search(ABOUT_LITSCOUT_PATTERN, q)) and not LitScout._subject_words(q)
+
+    def asks_to_search(self, question):
+        """True when a message asks for a new search: "find papers about ...", or a paper's DOI, link, or ID."""
+        q = str(question).strip().lower()
+        papers = r"(?:papers|essays|articles|studies|literature|publications)"
+        if re.search(rf"\b(?:find|search|look\s+for|retrieve|recommend|suggest|show|give|provide)\b.{{0,100}}\b{papers}\s+(?:about|on|for|regarding|related\s+to)\b", q):
+            return True
+        named = self._named_paper(question)
+        return bool(named and (parse_arxiv_id(re.sub(r"^doi:\s*", "", named, flags=re.I)) or re.fullmatch(DOI_PATTERN, named, re.I)))
+
+    def plan_tool_call(self, question):
+        """First step of a search: the model calls a tool, and LitScout checks the call.
+
+        Returns the call to run, or None when the message names no topic and there is
+        no earlier topic to reuse. The call is a dict:
+            name             the function to run: "research" or "find_paper"
+            arguments        what the function will be run with
+            text             the call as one line to show the user: research(question="...")
+            called_by_model  True when the model called this same function
+            note             why the call is not exactly the model's own, or ""
+            user_message     what the user typed
+            reused_topic     True when the message named no topic and the last topic is searched again
+
+        Which function runs is decided by what can be checked, not by the model alone:
+        find_paper when the message names one paper outright (a DOI, a link, an ID, a quoted
+        title), or when arXiv has a paper with exactly this title; research otherwise.
+        """
+        named = self._named_paper(question)
+        source, reused = (question.strip(), False) if named else self._search_text(question)
+        if source is None:
+            return None
+        proposed = self._model_tool_call(source)
+        model_name, model_arguments = proposed if proposed else (None, {})
+
+        name, arguments, reason = "research", {"question": source}, "the message is a question or a topic"
+        if named:
+            name, arguments, reason = "find_paper", {"reference": named}, "the message names one paper"
+        elif not reused:
+            # A bare title: ask arXiv whether a paper has exactly this title.
+            candidates = []
+            reference = model_arguments.get("reference") if model_name == "find_paper" else None
+            if isinstance(reference, str) and reference.strip() and self._plain_words(reference) <= self._plain_words(source):
+                candidates.append(reference.strip())
+            if self._could_be_title(source) and len(source.split()) >= 4:
+                candidates.append(source)
+            for candidate in dict.fromkeys(candidates):
+                if self._exact_arxiv_title(candidate):
+                    name, arguments, reason = "find_paper", {"reference": candidate}, "arXiv has a paper with exactly this title"
+                    break
+            else:
+                if candidates:
+                    reason = "no arXiv paper has exactly that title"
+
+        note = ""
+        if model_name is None:
+            note = "LitScout ran the tool itself, because the model did not call one."
+        elif model_name != name:
+            note = f"The model called {model_name}. LitScout used {name}, because {reason}."
+        elif name == "research":
+            candidate = model_arguments.get("question")
+            if self._is_faithful_copy(candidate, source):
+                arguments = {"question": candidate.strip()}
+            else:
+                # The model changed the question, so the user's own words are searched.
+                note = "LitScout searched the user's own words, because the model's version changed them."
+        text = f"{name}({', '.join(f'{key}={json.dumps(value, ensure_ascii=False)}' for key, value in arguments.items())})"
+        self.last_tool_call = {"name": name, "arguments": arguments, "text": text, "called_by_model": model_name == name,
+                               "note": note, "user_message": question, "reused_topic": reused}
+        return self.last_tool_call
+
+    def run_tool_call(self, call):
+        """Second step of a search: run the planned tool once and return its report.
+
+        The report goes straight to the user. It is not sent back to the model for a
+        closing reply: when that was tried, llama3.2 answered with papers it made up.
+        """
+        report = self.tools[call["name"]](**call["arguments"])
+        papers = report.get("ranking", [])
+        if call["name"] == "research":
+            report["search_question"] = call["arguments"]["question"]
+        elif papers:
+            report["search_question"] = papers[0].get("title", "")  # after a lookup, the paper's title is the topic
+        report["tool_call"] = {key: call[key] for key in ("name", "arguments", "text", "called_by_model", "note")}
+        if not call["reused_topic"]:
+            report["original_question"] = call["user_message"].strip()  # "You asked:" shows what the user typed
+        if call["called_by_model"]:
+            # Keep the model's call and the tool's result in the conversation record.
+            result = {"papers_found": len(papers), "searched_for": report.get("clarified_question", "")}
+            self.messages.append({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": call["name"], "arguments": call["arguments"]}}]})
+            self.messages.append({"role": "tool", "tool_name": call["name"], "content": json.dumps(result, ensure_ascii=False)})
+        return report
 
     def batch_research(self, question, papers, supplied):
         self.messages.append({"role":"user","content":question})
@@ -320,6 +890,9 @@ def main():
                 agent = LitScout()
             elif question:
                 print(agent.chat(question), flush=True)
+                level, warning = context_warning(agent.last_context)
+                if level:
+                    print(f"\n[LitScout] {warning} Type reset to start one.", flush=True)
         except (EOFError, KeyboardInterrupt):
             break
         except Exception as error:
