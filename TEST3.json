@@ -1,0 +1,17 @@
+[
+  {
+    "question": "umm so like, how do self-driving cars, you know, see the road when it snows?",
+    "papers": [
+      "10.48550/arXiv.1706.03762",
+      {"doi": "10.48550/arXiv.2101.99999", "title": "A paper my advisor told me about"}
+    ]
+  },
+  {
+    "question": "how to prevent heart attack",
+    "papers": []
+  },
+  {
+    "question": "tell me more about least action",
+    "papers": []
+  }
+]
