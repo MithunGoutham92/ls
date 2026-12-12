@@ -1,4 +1,4 @@
-"""Local comparison regression harness. Run with python3 -m unittest -v test_paper_comparison."""
+"""Local comparison regression harness. Run from the project folder with python3 -m unittest -v tests.test_paper_comparison."""
 
 import json
 import re

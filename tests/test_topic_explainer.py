@@ -1,4 +1,4 @@
-"""Topic overview tests, with Ollama mocked. Run with python -m unittest -v test_topic_explainer."""
+"""Topic overview tests, with Ollama mocked. Run from the project folder with python -m unittest -v tests.test_topic_explainer."""
 
 import json
 import unittest

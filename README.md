@@ -4,6 +4,17 @@ LitScout is a literature-review assistant. A researcher can enter a research que
 
 LitScout runs its LLM calls locally with Ollama and the `llama3.2` model. This keeps model use consistent across teammates and means the model runs on the user's computer. An internet connection is still required to retrieve papers from arXiv and to install/download the model and project dependencies.
 
+## Contents
+
+- [What LitScout does](#what-litscout-does)
+- [Quick start](#quick-start)
+- [Set up LitScout](#set-up-litscout)
+- [Use LitScout](#use-litscout): the [web page](#use-the-web-page), the [terminal](#use-the-terminal), or a [request file](#use-a-request-file)
+- [Read a report](#read-a-report)
+- [Paper file format](#paper-file-format)
+- [Troubleshooting](#troubleshooting)
+- [Function guide](#function-guide)
+
 ## What LitScout does
 
 For each research request, LitScout:
@@ -16,107 +27,293 @@ For each research request, LitScout:
 
 A researcher-supplied paper does not have to appear in the final ranking. If stronger matches are found, the supplied paper may be omitted from the ranked list, but its citation is still checked and the result should explain why it was not included when applicable.
 
-## Run LitScout locally
+## Quick start
 
-Readers and graders can download the project and run it on their own computer. The web app is a local Streamlit app; it is not a hosted public website. Each user needs Python, Ollama, the project dependencies, and an internet connection for arXiv access.
+If Python 3.11 or newer and Ollama are already on your computer, five commands take you to the web page. On Windows, type `py` wherever a command says `python3`.
 
-### 1. Get the project from GitHub
+```bash
+git clone --branch phase3-paper-comparison https://github.com/jooyeonlee118/ls-baker.git
+cd ls-baker
+python3 -m pip install -r requirements.txt
+ollama pull llama3.2
+python3 -m streamlit run web_app.py
+```
 
-The project is hosted in the team's GitHub repository on the `phase3-paper-comparison` branch:
+A page opens in your browser. Type `Search` and press Enter. Then type your research question and press Enter. The answer takes about 2 to 6 minutes.
+
+The rest of this guide goes through the same steps one at a time, and then shows everything LitScout can do.
+
+## Set up LitScout
+
+LitScout runs on your own computer. Nothing is hosted online, so every person who wants to use it does this setup once.
+
+### What you need
+
+- A computer that can run Ollama: macOS, Windows, or Linux.
+- Python 3.11 or newer.
+- About 2 GB of free disk space for the `llama3.2` model.
+- An internet connection. It is needed for the downloads and for every search, because the papers come from arXiv. You do not need an account, a password, or an API key.
+
+LitScout was tested with Python 3.15 on a Mac laptop with 16 GB of memory.
+
+### Step 1. Get the code
+
+The code is in the team's GitHub repository, on the `phase3-paper-comparison` branch:
 
 - Repository: [jooyeonlee118/ls-baker](https://github.com/jooyeonlee118/ls-baker/tree/phase3-paper-comparison)
 - Branch: `phase3-paper-comparison`
 
-**Clone the branch (recommended):**
+**With Git.** Open Terminal on a Mac, or PowerShell on Windows, and run:
 
 ```bash
 git clone --branch phase3-paper-comparison https://github.com/jooyeonlee118/ls-baker.git
 cd ls-baker
 ```
 
-On Windows PowerShell, the same commands work:
+**Without Git.** Open the repository link above, check that the branch shown is `phase3-paper-comparison`, choose **Code → Download ZIP**, and extract the file. Then open a terminal in the extracted folder, which is named `ls-baker-phase3-paper-comparison`.
 
-```powershell
-git clone --branch phase3-paper-comparison https://github.com/jooyeonlee118/ls-baker.git
-cd ls-baker
-```
-
-If the professor already has a local clone and wants the latest commits on this branch, open a terminal in the repository folder and run:
+**To update a copy you already have,** open a terminal in its folder and run:
 
 ```bash
 git checkout phase3-paper-comparison
 git pull origin phase3-paper-comparison
 ```
 
-A pull only downloads commits that have already been pushed to GitHub. If GitHub says the repository is private or access is denied, the repository owner must grant the professor access (or make the repository public, if course policy allows) before cloning or pulling.
+If GitHub says the repository is private or access is denied, ask the repository owner for access.
 
-**Download ZIP instead:** Open the repository link above, select the `phase3-paper-comparison` branch, choose **Code → Download ZIP**, and extract it. Then open a terminal in the extracted `ls-baker` folder. Run all setup and launch commands below from this repository root.
+Run every command in the rest of this guide from inside that folder. This guide calls it the project folder.
 
-### 2. Install Python dependencies
+### Step 2. Install the Python packages
 
-Install a supported Python version, then install the dependencies listed by the project:
+On a Mac or on Linux:
 
 ```bash
-python -m pip install -r requirements.txt
+python3 -m pip install -r requirements.txt
 ```
 
-On Windows, `py` can be used instead of `python`:
+On Windows:
 
 ```powershell
 py -m pip install -r requirements.txt
 ```
 
-If the repository does not contain `requirements.txt`, install the dependencies using the setup instructions included in the repository before continuing.
+This installs two packages: `ollama`, which talks to the model, and `streamlit`, which runs the web page.
 
-### 3. Install Ollama and download the model
+### Step 3. Install Ollama and download the model
 
-Install Ollama for your operating system from [ollama.com](https://ollama.com/). Then open a terminal and download the model LitScout uses:
+1. Download Ollama from [ollama.com](https://ollama.com/) and install it. On a Mac or on Windows, open the Ollama app once. It then keeps running in the background.
+2. Download the model LitScout uses. It is about 2 GB, so this can take a while:
+
+   ```bash
+   ollama pull llama3.2
+   ```
+
+3. Check that the model is there:
+
+   ```bash
+   ollama list
+   ```
+
+   The list should have a line that starts with `llama3.2`. If the command prints an error and no list, Ollama is not running: open the Ollama app, or run `ollama serve` in a second terminal window and leave it open.
+
+### Step 4. Check the setup
+
+These two commands are optional. They take a few seconds, and they tell you now whether a search will work later.
+
+Check the model:
 
 ```bash
-ollama pull llama3.2
+ollama run llama3.2 "Say hello in five words."
 ```
 
-Make sure Ollama is running before starting LitScout. The first model download may take some time and requires an internet connection and enough disk space. Every reader/grader who runs LitScout locally must complete this setup on their own computer.
+It should print a short greeting.
 
-### 4. Start the web app
-
-From the repository root, run:
+Check the connection to arXiv (on Windows, type `py` in place of `python3`):
 
 ```bash
-python -m streamlit run web_app.py
+python3 -c "from llm.arxiv_api import fetch_paper; print(fetch_paper('1706.03762')['title'])"
 ```
 
-On Windows, this also works:
+The last line it prints should be `Attention Is All You Need`.
+
+If either check fails, see [Troubleshooting](#troubleshooting).
+
+## Use LitScout
+
+There are three ways to use LitScout. They share the same search.
+
+| Way | Command | Use it when |
+|---|---|---|
+| [Web page](#use-the-web-page) | `python3 -m streamlit run web_app.py` | You want the easiest way: a chat on the left, and a library of the papers found on the right. |
+| [Terminal](#use-the-terminal) | `python3 main_chat.py` | You prefer to type in the command line. |
+| [Request file](#use-a-request-file) | `python3 main_chat.py examples/request.json` | You want to check papers that someone recommended to you, or run several questions in one go. |
+
+What you can do in each:
+
+| What you can do | Web page | Terminal | Request file |
+|---|---|---|---|
+| Search arXiv with a question in your own words and get up to five ranked papers | Yes | Yes | Yes |
+| Read an overview of what the papers say, with the abstract sentences behind each claim | Yes | Yes | Yes |
+| Ask questions about the papers found | Yes | Yes | No |
+| Compare two or three of the papers side by side | Yes | Yes | No |
+| Look up one paper by its title, arXiv link, or DOI | Yes | Yes | No |
+| Check papers someone recommended: is each one real, and does it fit your question? | No | No | Yes |
+| Rank papers you already have, with no search | Yes, by uploading a file | No | Yes, with `top_papers` |
+| Download the report as a text file | Yes | No | No |
+| Chat without searching | Yes | No | No |
+
+**How long things take.** A search takes about 2 to 6 minutes, because the model runs on your computer and reads every abstract. Looking up one paper takes about 15 seconds. A comparison or an answer about the papers takes from a few seconds to half a minute.
+
+**How to ask.** Type the question the way you would say it. Filler words are fine: LitScout removes them. For example:
+
+```text
+umm so like, how do self-driving cars, you know, see the road when it snows?
+```
+
+A topic works too, such as `quantum error correction`.
+
+### Use the web page
+
+**1. Start it.** On a Mac or on Linux:
+
+```bash
+python3 -m streamlit run web_app.py
+```
+
+On Windows:
 
 ```powershell
 py -m streamlit run web_app.py
 ```
 
-Streamlit will print a local URL, usually <http://localhost:8501>, and may open it in a browser. Keep the terminal and Ollama running while using the app. To stop the app, press **Ctrl+C** in the terminal.
+The terminal prints `Local URL: http://localhost:8501`, and the page opens in your browser. If it does not open, copy that address into the browser yourself.
 
-### 5. Use the app
+- The first time you ever run Streamlit, it may ask for your email address in the terminal. Press Enter to skip the question.
+- Streamlit may also print a tip about installing "the Watchdog module". You can ignore it.
+- Keep the terminal window open while you use the page. It also shows the progress of each search.
+- To stop LitScout, press **Ctrl+C** in the terminal.
 
-In a new conversation, choose **Chat** to talk with LitScout or **Search** to submit a research question. In Chat mode, enter **Search Article** to switch to article-search mode. After a search, results remain available in the conversation for follow-up questions and paper comparisons. The app can also accept an optional JSON upload containing paper data; see [Web-app JSON upload format](#web-app-json-upload-format).
+**2. Look at the page.** It has three parts.
 
-### Troubleshooting
+- **The chat**, on the left, with a box at the bottom to type in.
+- **Research library**, on the right. Every paper LitScout finds is kept here.
+- **Research settings**, in the sidebar: a **New conversation** button, a place to upload your own papers, and a **Context window** bar.
 
-- **The app cannot connect to Ollama:** Make sure Ollama is installed and running, and verify that the model is available with `ollama list`. If `llama3.2` is missing, run `ollama pull llama3.2`.
-- **arXiv searches fail:** Check the internet connection and try again later; arXiv API availability and rate limits can affect searches.
-- **Streamlit cannot find `web_app.py`:** Check that the terminal is in the repository root and that the app file has that name.
+**3. Search for papers.**
 
-## JSON formats
+1. The page asks: "Welcome to LitScout, Do you want to chat with me or search for ArXiv articles? (please type in Chat or Search)". Type `Search` and press Enter.
+2. The page asks: "What research question would you like me to use to find arXiv articles?" Type your question and press Enter.
+3. Wait 2 to 6 minutes. A box labeled **Tool call: research** shows that the search is running.
+4. Read the answer in the chat. It has a line that starts with **Tool call:**, a short answer written from the papers found, an **Overview across these papers**, and a hint about comparing papers.
+5. Open the papers in the **Research library** on the right. The ranked papers are listed there, not in the chat. Click a title to see the paper's arXiv link, why to read it, its task, data, method, and results with the abstract sentence behind each, a three-point summary, an explanation in plain English, and the abstract itself.
+6. Click **Download report** to save the whole report as a text file.
 
-LitScout has two different JSON formats. Do not use the batch-test request file as the web app's paper upload; they serve different purposes.
+**4. Ask about the papers.** After a search you can type questions in the chat. The answers are written from the abstracts of the papers found. Questions that name one paper by its number work best:
 
-### Batch research request format
+```text
+explain paper 2 in plain words
+what method does paper 1 use?
+```
 
-The command-line evaluator uses a JSON request file. Each request contains a spoken research question and an optional list of recommended arXiv citations:
+An answer about one paper starts with "Essay 2:" and that paper's title.
+
+**5. Compare papers.** Type `compare` and two or three paper numbers:
+
+```text
+compare 1, 3
+```
+
+LitScout answers with a table called "Paper comparison". It has one column for each paper and four rows: research question, method, data or setting, and reported finding. The cells are quotes from each paper's abstract, and the quoted sentences are listed again under the table.
+
+**6. Search again.** Type `Search Article` and press Enter. Then type the next question. Each search is added to the Research library, with the newest on top.
+
+**7. Look up one paper.** When the page is waiting for a research question (after `Search` or `Search Article`), you can send one paper instead: its title, its arXiv link, its arXiv ID, or its DOI.
+
+```text
+Attention Is All You Need
+https://arxiv.org/abs/1706.03762
+10.48550/arXiv.1706.03762
+```
+
+Send one of these, not all three. LitScout shows that one paper, with its link, an explanation, a summary, and key details. This takes about 15 seconds.
+
+A title must be the paper's exact title; capital letters and punctuation do not matter. If no arXiv paper has exactly that title, LitScout takes what you typed as a topic and runs a normal search. To insist on one paper, type `find the paper` before the title. LitScout then tells you when the paper is not on arXiv, and lists the closest titles it found.
+
+**8. Rank papers you already have.** LitScout can rank your own list of papers against a question, with no arXiv search.
+
+1. In the sidebar, under **Optional: supply papers as JSON**, upload a file. Try `examples/papers.json` from this repository. [Paper file format](#paper-file-format) shows how to write your own.
+2. Type `Search` (or `Search Article`), and then your question. For the example file, ask `how do quantum computers deal with errors?`
+3. LitScout grades and ranks the papers in the file and explains each one. For the example file this takes about a minute and a half. Supplied papers get no three-point summary: under the list, the page shows a line such as "Paper 1: summary failed" for each paper.
+
+Remove the file from the sidebar when you want to search arXiv again.
+
+**9. Chat.** If you type `Chat` at the start, LitScout talks with you and does not search. It does not know any papers until you run a search. Type `Search Article` when you want one.
+
+**10. Start over.** Click **New conversation** in the sidebar. It clears the chat and the library. Do this too when the page warns that the context window is almost full or full: the model can only keep a limited amount of text in mind, and the **Context window** bar shows how much of that the last reply used.
+
+### Use the terminal
+
+Start the conversation. On a Mac or on Linux:
+
+```bash
+python3 main_chat.py
+```
+
+On Windows:
+
+```powershell
+py main_chat.py
+```
+
+LitScout prints:
+
+```text
+Starting LitScout...
+LitScout | Type quit to exit or reset to clear history.
+
+You:
+```
+
+Type a research question after `You:` and press Enter. LitScout prints a line such as `[LitScout] Tool call: research(question="how do self-driving cars see the road when it snows")`, then the progress of the search, and after 2 to 6 minutes the report. [Read a report](#read-a-report) explains its parts.
+
+Then keep typing. What you can type:
+
+| To do this | Type something like |
+|---|---|
+| Search for papers | `how do robots learn to walk on their own using reinforcement learning?` |
+| Ask about one of the papers | `explain paper 2 in plain words` |
+| Compare two or three of the papers | `compare 1, 3` |
+| Search for a different subject | A new question, or `find papers about wildfire spread prediction` |
+| Look up one paper | `find the paper Attention is All You Need`, or paste its arXiv link or DOI |
+| Forget everything and start over | `reset` |
+| Leave | `quit` |
+
+The terminal is made for research questions. Greetings and small talk get odd replies there. To chat, use the web page.
+
+### Use a request file
+
+A request file holds one or more questions, and for each question the papers that someone recommended to you. This is the way to find out whether a recommended paper is real and whether it fits your question.
+
+**Run the example.** On a Mac or on Linux:
+
+```bash
+python3 main_chat.py examples/request.json
+```
+
+On Windows:
+
+```powershell
+py main_chat.py examples/request.json
+```
+
+**The file.** `examples/request.json` looks like this:
 
 ```json
 [
   {
     "question": "umm so like, how do self-driving cars, you know, see the road when it snows?",
     "papers": [
+      "10.48550/arXiv.2008.05402",
       "10.48550/arXiv.1706.03762",
       {
         "doi": "10.48550/arXiv.2101.99999",
@@ -127,21 +324,112 @@ The command-line evaluator uses a JSON request file. Each request contains a spo
 ]
 ```
 
-For course evaluation, the evaluator runs the required command-line entry point, `main.py`, with a request file, as specified by the course instructions. To run a batch locally, use the entry point and command documented in the current repository. For example, if `main.py` accepts a request-file argument:
+- The file is a list of requests. LitScout runs them one after another and prints one report for each.
+- `question` is required.
+- `papers` is optional. Leave it out, or write `[]`, to search with no recommended papers.
+- Each paper is an arXiv DOI in quotes, or an object with a `doi`, a `title`, or both. A paper with only a `title` is looked up by that exact title.
+
+**The result.** For each request LitScout prints `CASE 1/1`, the progress of the search, and then the report. The report starts with the papers you recommended:
+
+```text
+YOUR RECOMMENDED PAPERS
+10.48550/arXiv.2008.05402 — REAL_FITS
+  DAWN: Vehicle Detection in Adverse Weather Nature Dataset
+  https://arxiv.org/abs/2008.05402
+  The paper is real and fits the research question.
+10.48550/arXiv.1706.03762 — REAL_NOT_FIT
+  Attention Is All You Need
+  https://arxiv.org/abs/1706.03762
+  The paper is real, but it does not fit the question. It proposes a new simple network architecture, the Transformer, based solely on attention mechanisms.
+10.48550/arXiv.2101.99999 — BROKEN
+  The DOI is broken: no paper exists.
+```
+
+| Status | Meaning |
+|---|---|
+| `REAL_FITS` | The paper is on arXiv and fits your question. It joins the ranking with the papers LitScout finds itself. |
+| `REAL_NOT_FIT` | The paper is on arXiv, but it does not fit your question. The reason is given. |
+| `BROKEN` | No paper on arXiv has this DOI. |
+| `UNCHECKED` | The paper could not be checked, for example because arXiv could not be reached. Try again later. |
+
+The ranked papers follow, as in every report.
+
+**More samples.** `TEST3.json` has 3 requests and `test2.json` has 10. Each request takes 2 to 6 minutes, so `test2.json` can take up to an hour.
+
+**Keep the output.** To save everything LitScout prints to a file, add `> report.txt` to the command:
 
 ```bash
-python main.py data/my_cases/example.json
+python3 main_chat.py examples/request.json > report.txt
 ```
 
-On Windows:
+**Rank your own papers from a file.** A request can carry `top_papers` in place of `papers`: a list of papers with their own text, in the [paper file format](#paper-file-format). LitScout then ranks those papers against the question and does not search arXiv.
 
-```powershell
-py main.py data\my_cases\example.json
+## Read a report
+
+Every search ends with a report. The web page shows the same parts in its Research library. This is the report for `examples/request.json`, shortened. Three dots mark where lines were left out.
+
+```text
+LitScout
+
+You asked: umm so like, how do self-driving cars, you know, see the road when it snows?
+Searching for: How do self-driving cars see the road when it snows?
+Clarification note: Removed filler words and polite phrases to clarify the question.
+Search queries: road perception snowy conditions; vehicle perception snowy road; snowy road sensing technology; ...
+
+YOUR RECOMMENDED PAPERS
+10.48550/arXiv.2008.05402 — REAL_FITS
+  DAWN: Vehicle Detection in Adverse Weather Nature Dataset
+  https://arxiv.org/abs/2008.05402
+  The paper is real and fits the research question.
+...
+
+TOP PAPERS FOR YOUR QUESTION
+
+1. DAWN: Vehicle Detection in Adverse Weather Nature Dataset
+https://arxiv.org/abs/2008.05402
+Why read it: The paper directly addresses the research question of how self-driving cars see the road when it snows by presenting a new dataset (DAWN) ...
+Key details:
+- Task: Evaluating the performance of computer vision algorithms for scene understanding in adverse weather conditions Evidence: "Recently, self-driving vehicles have been introduced with several automated features ..."
+- Data: A new dataset called DAWN consisting of real-world images collected under various adverse weather conditions Evidence: "To this end, we present a new dataset (benchmark) consisting of real-world images collected under various adverse weather conditions called DAWN."
+- Method: ...
+- Results: Not specified
+Summary:
+- Self-driving vehicles face challenges in adverse weather conditions such as heavy fog, rain, snow, and sandstorms. [S3]
+- The DAWN dataset provides a diverse traffic environment and a rich variety of traffic flow, with 1000 images divided into four sets of weather conditions. [S9]
+- ...
+From the abstract: "Recently, self-driving vehicles have been introduced with several automated features including lane-keep assistance, queuing assistance in traffic-jam, parking assistance and crash avoidance."
+In plain English: Self-driving vehicles have been introduced with several automated features, including lane-keep assistance, queuing assistance in traffic jams, parking assistance, and crash avoidance.
+
+2. All-Weather Object Recognition Using Radar and Infrared Sensing
+https://arxiv.org/abs/2010.16285
+...
+
+OVERVIEW ACROSS THESE PAPERS
+The DAWN dataset provides a diverse traffic environment and a rich variety of traffic flow, with 1000 images divided into four sets of weather conditions. [#1 S9] ...
+Abstract evidence:
+- [#1 S9] "The DAWN dataset comprises a collection of 1000 images from real-traffic environments, which are divided into four sets of weather conditions: fog, snow, rain and sandstorms."
+- ...
 ```
 
-### Web-app JSON upload format
+| Part | What it tells you |
+|---|---|
+| `You asked` and `Searching for` | Your words, and the cleaned-up question LitScout searched for |
+| `Clarification note` | Appears when LitScout found the question unclear as it was typed. It says what was unclear, or what LitScout changed. |
+| `Search queries` | The keyword searches it sent to arXiv |
+| `YOUR RECOMMENDED PAPERS` | Only in a report from a request file: the check of each paper you recommended. [Use a request file](#use-a-request-file) explains the four results. |
+| `TOP PAPERS FOR YOUR QUESTION` | Up to five papers, best first. Each has its title and its arXiv link. |
+| `Why read it` | How the paper relates to your question |
+| `Key details` | The paper's task, data, method, and results. `Evidence` is the abstract sentence each one comes from. |
+| `Summary` | Three points from the abstract. `[S3]` means the third sentence of the abstract. |
+| `From the abstract` and `In plain English` | One sentence quoted from the abstract, and an explanation written for "a new student in a research lab" |
+| `OVERVIEW ACROSS THESE PAPERS` | Short claims about what the papers say together. `[#1 S9]` means paper 1, sentence 9. The sentences are quoted under `Abstract evidence`. |
+| `Warnings` | Anything that went wrong, such as "Found 2 relevant paper(s), fewer than 5." When a warning names one paper, that paper is shown without the part that failed. |
 
-The optional **Supply papers as JSON** uploader is for paper records, not batch research questions. It expects a nonempty JSON list. Each paper must include a title, paper text or abstract, and a link or URL. For example:
+Every title, link, and quote comes from arXiv. The reasons, summaries, and explanations are written by the model from the abstract alone, so read a paper before you rely on what LitScout says about it.
+
+## Paper file format
+
+This is the file you upload on the web page, and the format of `top_papers` in a request file. It is a list of papers. Each paper needs a title, its text, and a link:
 
 ```json
 [
@@ -153,7 +441,31 @@ The optional **Supply papers as JSON** uploader is for paper records, not batch 
 ]
 ```
 
-Upload this file in the web app's sidebar. When you submit a research question, LitScout analyzes the supplied papers instead of searching arXiv for candidate papers. Without an upload, Search mode searches arXiv automatically.
+- The text can be named `abstract`, `paper_text`, or `content`.
+- The link can be named `url`, `link`, or `URL`.
+- `examples/papers.json` is a complete file with four papers.
+
+Do not upload a request file here. A request file holds questions; a paper file holds papers.
+
+## Troubleshooting
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `command not found: python3`, or `'python3' is not recognized` | This computer starts Python with a different word, or Python is not installed. | On Windows, type `py` in place of `python3`. If that fails, try `python`. If that fails too, install Python from [python.org](https://www.python.org/downloads/). |
+| `No module named streamlit` or `No module named 'ollama'` | The packages are not installed for the Python you are running. | Do [step 2](#step-2-install-the-python-packages) again. Start it with the same word, `python3` or `py`, that you use to start LitScout. |
+| `Error: Invalid value: File does not exist: web_app.py`, or `can't open file ... main_chat.py` | The terminal is not in the project folder. | Type `cd` and the path to the project folder, and run the command again. |
+| "Failed to connect to Ollama. Please check that Ollama is downloaded, running and accessible." In the terminal it is in the report's `Warnings`, and the report has no papers. On the web page the chat says "Request failed". | Ollama is not running. | Open the Ollama app, or run `ollama serve` in a second terminal window. Check with `ollama list`, then ask again. |
+| `model 'llama3.2' not found` | The model is not downloaded. | Run `ollama pull llama3.2`. |
+| `certificate verify failed` when LitScout contacts arXiv | On a Mac, Python from python.org cannot make secure connections until its certificates are installed. | In Finder, open Applications, open the Python folder (for example **Python 3.15**), and double-click **Install Certificates.command**. Then do the arXiv check in [step 4](#step-4-check-the-setup). |
+| `too many requests` or `HTTP Error 429` | arXiv is turning your network away for now. It counts requests for each network address. | Wait a few minutes and try again. If it keeps happening, turn off your VPN or try another network. |
+| `timed out` or `HTTP Error 503` | arXiv is slow or busy. | Wait a minute and try again. |
+| A search runs for several minutes | This is normal. A search takes 2 to 6 minutes. | Watch the terminal: it prints each step. Keep the computer awake until the search is done. |
+| "Found 2 relevant paper(s), fewer than 5." | arXiv has few papers that fit the question. It covers physics, mathematics, and computer science far better than, for example, medicine. | Ask a broader question, or word it differently. |
+| "Please type **Chat** or **Search** to choose a mode." | The web page is waiting for you to choose. | Type `Search` to look for papers, or `Chat` to talk. Then type your question. |
+| "The requested paper is unavailable. Available ranks: 1, 2, 3, 4, 5." | You named a paper number that is not in the list. | Use one of the numbers shown. |
+| "Choose two or three different paper ranks from 1 to 5." | A comparison needs two or three papers from the list. | Type, for example, `compare 1, 3`. |
+| "The context window is almost full" or "The context window is full" | The conversation is too long for the model to keep in mind. | Click **New conversation** on the web page, or type `reset` in the terminal. |
+| "Request failed: Paper 1 needs a title.", or another message about the uploaded file | The file you uploaded is not in the paper file format. | Compare it with `examples/papers.json`. See [Paper file format](#paper-file-format). |
 
 ## Function guide
 
@@ -316,53 +628,3 @@ The functions imported from `llm/` perform specialized tasks called by the pipel
 - `read_json(text)` parses JSON and returns an empty dictionary when the text is incomplete, invalid, or not a JSON object.
 - `split_sentences(text)` splits text into sentences while preserving a configured set of common abbreviations.
 
-## Project goals and evaluation
-
-The assistant is evaluated on spoken-style questions with filler words, supplied one at a time as JSON requests in the batch format above. Test the system with questions of your own before submission.
-
-The team should test:
-
-- **5 questions without DOIs:** LitScout builds its own search and returns at least five real, relevant papers in ranked order.
-- **3 questions with valid, relevant arXiv DOIs:** LitScout verifies each citation, retrieves its arXiv details, and includes it in the ranking when appropriate alongside papers from its own search.
-- **2 questions with unrelated or broken arXiv DOIs:** LitScout explains why a real but irrelevant paper is excluded, or reports that a broken DOI has no matching paper. It should still return at least five relevant papers from its own search.
-
-## Team repository workflow
-
-1. **Choose a repository owner.** The owner forks or copies the starter repository to create the team's GitHub repository, invites every teammate as a collaborator, and shares the repository URL. Each teammate creates a free GitHub account if needed and accepts the invitation.
-2. **Clone the team repository.** Each teammate clones it to their own computer. Each person copies their assigned tool file (for example, `llm/screener.py`) and test-case file (for example, `data/my_cases/screener.json`) into the clone.
-3. **Test and contribute.** Each person runs their tool, commits their work under their own GitHub account, and pushes it to the team repository. Each teammate must also pull and merge teammates' commits, then push their own commits, following the class guidance.
-4. **Integrate the tools.** Once the individual work is in the team repository, combine the tools into one working assistant. The team defines and divides the remaining work, supports one another, and makes sure each member can explain the code they committed.
-
-Agentic coding tools such as Claude Code and OpenAI Codex are permitted, but each person must be able to describe their own contribution in their own words.
-
-## Rubric
-
-**Total: 28 points — peer evaluation (15) + technical submission (13).**
-
-### Peer evaluation (15 points)
-
-Evaluate each teammate, not yourself. Responses are confidential and will not be shared with teammates.
-
-| Question | Answer |
-|---|---|
-| Name | Their full name |
-| Proactively seeks solutions, moving the team forward | Number: 1–5 Likert scale |
-| Communicates respectfully | Number: 1–5 Likert scale |
-| Can be trusted to complete their assigned task on time | Number: 1–5 Likert scale |
-| Knows how and when to ask for help | Number: 1–5 Likert scale |
-| Strengths | What does this teammate do particularly well? Give at least one specific detail. |
-| Weaknesses | What are specific ways this teammate could improve their contribution? Be constructive. |
-
-Likert scale: **5** = strongly agree, **4** = somewhat agree, **3** = neutral, **2** = somewhat disagree, **1** = strongly disagree.
-
-### Technical submission (13 points)
-
-| Part | Points | Who | Full points when |
-|---|---:|---|---|
-| Git merge | 1 | Each person | The team repository history shows your own commits and at least one merge that joined teammates' commits with yours (for example, a `git pull` that resulted in a merge). |
-| Code description | 2 | Each person | You describe, in your own words, the code you contributed, what it does, and how it works. |
-| 5 questions without DOIs | 5 (1 each) | Whole team, shared equally | For each question, the assistant shows at least five real papers in ranked order, each with a working arXiv link and relevance to the question. |
-| 3 questions with valid DOIs | 3 (1 each) | Whole team, shared equally | For each question, the assistant verifies every DOI, retrieves the paper's title and abstract from arXiv, and ranks at least five relevant papers; a supplied paper is included when appropriate. |
-| 2 questions with unrelated or broken DOIs | 2 (1 each) | Whole team, shared equally | For each question, the assistant explains that a real but irrelevant paper was excluded, or that a broken DOI has no matching paper, and still shows at least five relevant ranked papers. |
-
-All team members receive the same shared points for the ten research questions. The Git merge point and code-description points are awarded individually.
