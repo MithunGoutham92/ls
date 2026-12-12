@@ -2,7 +2,7 @@
 
 This file describes how LitScout is built today: what each feature does, how a request moves through the program, what every file and function is for, and how the current code measures up against the Phase 3 rubric.
 
-- **Code described:** branch `phase3-paper-comparison`, commit `809ad33`, plus one change that was not committed when this was written: the five test files moved into the `tests/` folder (sections 3 and 8).
+- **Code described:** branch `phase3-paper-comparison`, commit `2c7de6e`, plus one change that was not committed when this was written: `main_adjust.py` was deleted (section 8).
 - **Use commit `809ad33` or a later one.** Commit `6b19388`, just before it, is not complete on its own. It has `main_chat.py` without the line in `llm/arxiv_api.py` that the file needs, so a first message that reads like a title ends with "Error: name 'start' is not defined". It also holds the first version of the routing fix; `809ad33` has the second (section 9.9, problems 2 and 10).
 - **Checked on:** December 11, 2026, by reading every file and by running the program with `llama3.2`. Section 10 lists exactly what was run. The rubric analysis in section 9 was measured at commit `10c3b3b`; the note at its top says what has changed since.
 - **Words used here:** "the model" means `llama3.2` running in Ollama. "Terminal" means the command line. "Was seen" means it happened in a run on that day.
@@ -104,7 +104,7 @@ flowchart TD
     M -. "ollama.chat()" .-> O
     G -. "ollama.chat()" .-> O
 
-    OLD["main.py and main_adjust.py<br/>Phase 2 programs with their own copy of run()"]
+    OLD["main.py<br/>Phase 2 program with its own copy of run()"]
     U -.-> OLD
 ```
 
@@ -114,7 +114,7 @@ How to read it:
 - **Two kinds of model call.** Everything that answers the user directly uses `ollama.chat()`. Every step inside a search uses `ollama.generate()`.
 - **A search starts with a tool call.** In the terminal conversation and the web page, the model calls one of two tools: `research` for a question or a topic, or `find_paper` for one named paper. LitScout checks the call, shows it, and runs it. File mode calls the pipeline directly.
 - **One memory.** `latest_report` holds the ranked papers of the last search. Follow-up answers and comparisons read from it, so they need no new search.
-- **`main.py` and `main_adjust.py` are separate.** They are the Phase 2 programs. Nothing else imports them, and they do not import `research_pipeline.py`.
+- **`main.py` is separate.** It is the Phase 2 program. Nothing else imports it, and it does not import `research_pipeline.py`.
 
 ## 3. File structure
 
@@ -124,7 +124,6 @@ ls-baker/
 ├── web_app.py                 The web page (Streamlit)
 ├── research_pipeline.py       One search, from question to report
 ├── main.py                    Phase 2 program, with its own older copy of the search
-├── main_adjust.py             An older copy of main.py
 ├── llm/
 │   ├── arxiv_api.py           Every request to arXiv (no model)
 │   ├── verifier.py            Is a recommended paper real? (no model)
@@ -167,7 +166,7 @@ What depends on what:
 | `web_app.py` | `main_chat` (`LitScout`, `MODEL`, `analyze_supplied`), `research_pipeline` (`run`, `format_report`), `llm.paper_comparison` |
 | `main_chat.py` | `llm.paper_comparison`, and on first use `research_pipeline` |
 | `research_pipeline.py` | `llm.arxiv_api`, `llm.clarifier`, `llm.details`, `llm.explainer`, `llm.rank`, `llm.screener`, `llm.search`, `llm.summarizer`, `llm.topic_explainer`, `llm.verifier` |
-| `main.py`, `main_adjust.py` | The same `llm` tools as `research_pipeline.py`, except `llm.topic_explainer`. `main_adjust.py` imports `grade_papers` inside a function. |
+| `main.py` | The same `llm` tools as `research_pipeline.py`, except `llm.topic_explainer` |
 | `llm/verifier.py` | `llm.arxiv_api`, `llm.utils` |
 | `llm/paper_comparison.py`, `llm/topic_explainer.py` | `llm.explainer` (`label_sentences`); `topic_explainer` also uses `llm.utils` |
 | Other `llm` tools | `llm.utils` only, or nothing |
@@ -201,7 +200,7 @@ What depends on what:
 | `python3 main_chat.py` | `main()` loops: read a line after `You:`, call `LitScout.chat(line)`, print the reply. `reset` starts a new `LitScout`. `quit` or `exit` stops. |
 | `python3 -m streamlit run web_app.py` | Streamlit runs the script again after every message. One `LitScout`, the chat shown so far, and the reports are kept in `st.session_state`. See 5.4. |
 | `python3 main.py requests.json` | The Phase 2 program. It uses its own copy of `run` inside `main.py`, with different search settings and no overview. |
-| `python3 main.py` or `python3 main_adjust.py` | The Phase 2 question-and-DOI prompt. No conversation. |
+| `python3 main.py` | The Phase 2 question-and-DOI prompt. No conversation. |
 
 ### 5.2 One message in the terminal conversation
 
@@ -753,24 +752,26 @@ The file says "Do not change this file."
 | `read_json(text)` | The model's JSON answer as a dictionary, or `{}` if it is not complete JSON |
 | `split_sentences(text)` | The sentences of a text, without splitting after "e.g.", "Dr.", and similar |
 
-### `main.py` and `main_adjust.py`: the Phase 2 programs (634 and 428 lines)
+### `main.py`: the Phase 2 program (634 lines)
 
-`research_pipeline.py` began as a copy of `main.py`. The three files now differ:
+`research_pipeline.py` began as a copy of `main.py`. The two files now differ:
 
-| | `research_pipeline.py` | `main.py` | `main_adjust.py` |
-|---|---|---|---|
-| Used by | `main_chat.py`, `web_app.py` | Itself only | Itself only |
-| Reads a request file | Through `main_chat.py` | Yes | No |
-| Lowest grade kept | 10 | 50 | No cut |
-| Search rounds | Up to 5 | Up to 4 | Up to 3 |
-| Results per query | 12, then 17 to 30 | 8 | 10, then 20 |
-| Queries for later rounds | `build_queries` with the queries already tried; the search stops if it gives nothing new | `_follow_up_queries`: the next page of the best query, plus new queries; shorter versions of the old queries if `build_queries` fails | `broaden_queries`: drop the last word of each query, then use the 2 most common words |
-| Stops screening when 5 fit | Yes | Yes | No: it screens every paper found in the round |
-| Second chance for screened-out papers | Yes, at grade 75 or more | No | No |
-| Topic overview | Yes | No | No |
-| Calls `ollama.chat()` | No (its callers do) | No | No |
+| | `research_pipeline.py` | `main.py` |
+|---|---|---|
+| Used by | `main_chat.py`, `web_app.py` | Itself only |
+| Reads a request file | Through `main_chat.py` | Yes |
+| Lowest grade kept | 10 | 50 |
+| Search rounds | Up to 5 | Up to 4 |
+| Results per query | 12, then 17 to 30 | 8 |
+| Queries for later rounds | `build_queries` with the queries already tried; the search stops if it gives nothing new | `_follow_up_queries`: the next page of the best query, plus new queries; shorter versions of the old queries if `build_queries` fails |
+| Stops screening when 5 fit | Yes | Yes |
+| Second chance for screened-out papers | Yes, at grade 75 or more | No |
+| Topic overview | Yes | No |
+| Calls `ollama.chat()` | No (its callers do) | No |
 
-`main.py` has its own `main()`. With a file, it prints one report per request. With no file, it asks for a question and then DOIs, one per line, until `finish`. `main_adjust.py` has only the question-and-DOI prompt.
+`main.py` has its own `main()`. With a file, it prints one report per request. With no file, it asks for a question and then DOIs, one per line, until `finish`.
+
+A third copy, `main_adjust.py`, was deleted later on December 11, 2026. It was an older version of `main.py` with only the question-and-DOI prompt, and nothing used it.
 
 Known problems: 18.
 
@@ -811,6 +812,7 @@ The Phase 3 rubric has six rows and 10 points. This section sets each feature, a
 - **Problems 2 and 10 are fixed.** `classify_intent` in `main_chat.py` was rewritten (section 5.2). A spoken-style question typed first in the terminal is searched: all 12 sample questions, with no model call. After a search, a question about the papers stays with the papers, and a question on a new subject starts a search. On 100 test messages that the code had never been tuned on, 91 went the right way, against 60 with the earlier code (section 9.9, problem 10).
 - **Problem 9 now matters more.** Greetings and questions about LitScout reach the small-talk reply more often than before, and that reply is still wrong.
 - **The README has a new setup and usage guide,** and its course text from Phase 2 is gone. Problem 17 is partly fixed; section 9.7 says what is still missing.
+- **`main_adjust.py` was deleted.** It was an older copy of `main.py` that nothing used. Problem 18 is smaller: two copies of the search remain, not three.
 - Everything else in this section is unchanged. Section 10 lists what was run for these changes.
 
 | Rubric row | Points | "Full points when" |
@@ -896,9 +898,9 @@ The assignment says: "the project must use ollama.chat() wherever the user inter
 | Web page: the reply after a search | `ollama.chat()`, through `answer_from_memory` | Met |
 | Inside a search: clean the question, make queries, screen, grade, extract, summarize, explain, write the overview | `ollama.generate()` | Allowed: these are internal tasks |
 | File mode (`main_chat.py requests.json`) | No `ollama.chat()`. The report is put together by code from the internal steps. | One request in, one report out. There is no conversation here. |
-| `main.py` and `main_adjust.py` | `ollama.generate()` only | Not met, if a grader treats `main.py` as the program. The README names `main.py` (problem 17). |
+| `main.py` | `ollama.generate()` only | Not met, if a grader runs `main.py` as the program. The README named `main.py` at commit `10c3b3b` (problem 17). Its new guide does not. |
 
-The row is met for both conversations. The risk is only in what the README tells the grader to run.
+The row is met for both conversations. The risk was only in what the README told the grader to run, and the README's guide now names only `main_chat.py` and `web_app.py`.
 
 ### 9.5 New features work (3 points)
 
@@ -1186,11 +1188,12 @@ The numbers are this file's own. They are in order of how directly each problem 
 
 #### Problems that make the code harder to explain
 
-**18. There are three copies of the search.**
+**18. There are two copies of the search.**
 
-- **Where:** `research_pipeline.py`, `main.py`, `main_adjust.py`. The table in section 8 lists how they differ.
+- **Where:** `research_pipeline.py` and `main.py`. The table in section 8 lists how they differ.
+- **Smaller, later on December 11:** there were three copies. The third, `main_adjust.py`, was deleted.
 - **Seen:** on the same request, `python3 main.py` and `python3 main_chat.py` agreed on four of their five papers. `main.py` took 3 search rounds, `main_chat.py` took 2, and only `main_chat.py` printed an overview.
-- **Fix (a team decision):** keep one. Either delete `main.py` and `main_adjust.py`, or make `main.py` a two-line file that calls `main_chat.main()`.
+- **Fix (a team decision):** keep one. Either delete `main.py`, or make it a two-line file that calls `main_chat.main()`.
 
 **19. The `research` tool call changes nothing.**
 
@@ -1307,7 +1310,7 @@ The numbers are this file's own. They are in order of how directly each problem 
 
 The earlier rows in this section that name a test file show the command as it was run then, when the test files were in the project folder.
 
-**Not run.** The README's Windows commands. The web page in a real browser. `main_adjust.py`. The full `score.py` sets for the four tools other than the screener. All 10 requests of `test2.json` in file mode (two of its questions were used). The README's install steps on a clean computer.
+**Not run.** The README's Windows commands. The web page in a real browser. `main_adjust.py`, which has since been deleted. The full `score.py` sets for the four tools other than the screener. All 10 requests of `test2.json` in file mode (two of its questions were used). The README's install steps on a clean computer.
 
 **Limits of the numbers.**
 
