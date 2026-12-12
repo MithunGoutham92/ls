@@ -503,7 +503,7 @@ def title_search(words, max_results):
     """
     # "ti:" tells arXiv to look in titles only. "AND" means the title must have every word.
     search_query = " AND ".join("ti:" + word for word in words)
-    return run_search(search_query, max_results, start=start)
+    return run_search(search_query, max_results)
 
 
 def search_by_title(title, max_results=5):

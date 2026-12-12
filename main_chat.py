@@ -79,9 +79,10 @@ FILLER_WORDS = frozenset("um umm uh uhh er hm hmm ah oh like so well okay ok act
 FILLER_PHRASES = ("you know", "i mean", "kind of", "sort of")
 
 # Words that cannot name a research subject on their own: function words, filler words,
-# the words people use to ask for papers ("find me five more papers"), and everyday words
-# of greetings and small talk ("good afternoon", "how does this work"). A message made only
-# of these words names no topic. See _search_text and classify_intent.
+# the words people use to ask for papers ("find me five more papers"), everyday words of
+# greetings and small talk ("good afternoon", "how does this work"), and words about the
+# user's own task or about papers in general ("my literature review", "the abstract").
+# A message made only of these words names no topic. See _search_text and classify_intent.
 NOT_SUBJECT_WORDS = FILLER_WORDS | frozenset("""
 a an the and or but nor so yet if of in on at to by for from with into onto about over under between among
 is am are was were be been being do does did doing done has have had having
@@ -100,6 +101,10 @@ good morning afternoon evening night day today tonight bye goodbye see later soo
 yes yeah yep yup nope sure alright lol haha wow oops cheers thx ty pls plz perfect sounds fine yo sup hiya howdy
 work works use using made built created name real able doing going feeling exactly vs versus
 test testing let lets start started ready think interesting
+whats hows thats wheres whos im ive dont cant doesnt isnt arent didnt youre theyre wasnt werent couldnt shouldnt wouldnt havent hasnt
+review reviews thesis dissertation project assignment homework class course report presentation bibliography lit term semester exam
+professor teacher advisor read reading whole abstract abstracts title titles author authors link links pdf summary summaries
+citation citations cite reference references source sources
 """.split())
 # A text that starts with one of these words is a question or a request, not a paper's title.
 NOT_TITLE_STARTS = FILLER_WORDS | frozenset("""
@@ -128,19 +133,25 @@ ARE_YOU_PATTERN = r"(?:so\s+)?are\s+(?:you|u)\s+(?:an?\s+)?(?:real\s+)?(?:bot|ro
 PAPERS_NOUN = r"(?:papers|essays|articles|studies|publications|literature|preprints)"
 ONE_PAPER = r"(?:a|an|one|another)\s+(?:paper|essay|article|study)"
 # Words that may stand between the verb and the noun: "find me five more papers", "get the latest review articles".
+# "the" counts only before "latest", "best", and so on: "find the papers" asks about the papers on screen.
 BETWEEN_WORDS = (r"(?:me|us|up|out|some|more|other|new|newer|another|additional|similar|recent|good|relevant|related|any|all|few|couple|several"
-                 r"|a|of|the|latest|newest|best|top|most|key|important|interesting|\d+|one|two|three|four|five|six|seven|eight|nine|ten"
-                 r"|academic|scientific|research|review|survey|peer-reviewed|arxiv)")
+                 r"|a|of|the\s+(?:latest|newest|best|top|most|key|main|important|recent)|latest|newest|best|top|most|key|important|interesting"
+                 r"|\d+|one|two|three|four|five|six|seven|eight|nine|ten|academic|scientific|research|review|survey|peer-reviewed|arxiv)")
 # "I want to change my research topic", "let's switch topics", "new topic: ..."
 CHANGE_TOPIC_PATTERN = (r"\b(?:change|changing|switch|switching|move|moving)\b.{0,40}\b(?:topics?|subjects?)\b"
                         r"|\b(?:new|different|another|next)\s+(?:research\s+)?(?:topic|subject)\b")
 # "find me some papers", "search for studies on ...", "looking for recent papers", "get me an article"
-FIND_PAPERS_PATTERN = rf"\b(?:find|search(?:\s+for)?|look(?:ing)?\s+for|look\s+up|retrieve|fetch|get)\s+(?:{BETWEEN_WORDS}\s+){{0,6}}(?:{PAPERS_NOUN}|{ONE_PAPER})\b"
-# The message starts with "search" or "look up": "search for quantum annealing", "ok, now look up graph neural networks"
-SEARCH_FIRST_PATTERN = (r"^\W*(?:(?:ok(?:ay)?|great|thanks|thank\s+you|cool|nice|now|so|and|also|then|please|can\s+you|could\s+you|would\s+you|will\s+you)\b\W*)*"
-                        r"(?:search|look\s+up)\b")
-# "more papers", "any other studies". Not "the other papers": those are the ones on screen.
-MORE_PAPERS_PATTERN = rf"(?<!\bthe\s)\b(?:more|other|additional|newer|similar)\s+{PAPERS_NOUN}\b"
+FIND_PAPERS_PATTERN = rf"\b(?:find|search(?:\s+for)?|look(?:ing)?\s+for|look\s+up|retrieve|fetch|get\s+(?:me|us))\s+(?:{BETWEEN_WORDS}\s+){{0,6}}(?:{PAPERS_NOUN}|{ONE_PAPER})\b"
+# The message starts with a request to search: "search for quantum annealing", "ok, now look up graph neural networks".
+# Not "can you look up whether ...", which asks about something already said.
+OPENING_WORDS = r"(?:ok(?:ay)?|great|thanks|thank\s+you|cool|nice|now|so|and|also|then|please)"
+SEARCH_FIRST_PATTERN = (rf"^\W*(?:(?:{OPENING_WORDS}|can\s+you|could\s+you|would\s+you|will\s+you)\b\W*)*(?:search\s+(?:arxiv\s+)?for|look\s+up)\b"
+                        r"(?!\s+(?:whether|if|how|what|when|where|who|why)\b)"
+                        rf"|^\W*(?:{OPENING_WORDS}\b\W*)*search\b")
+# "more papers", "any other studies", "show me different ones", "anything newer?".
+# Not "the other papers": those are the ones on screen.
+MORE_PAPERS_PATTERN = (rf"(?<!\bthe\s)\b(?:more|other|different|additional|newer|similar|easier|simpler)\s+(?:{PAPERS_NOUN}|ones)\b"
+                       r"|\b(?:anything|something)\s+(?:newer|more\s+recent|easier|simpler|different|similar)\b")
 # "papers about ...", "literature on ...", "research on ...", "a paper on ..."
 PAPERS_ON_PATTERN = (rf"\b(?:{PAPERS_NOUN}|research)\s+(?:about|on|regarding|concerning|related\s+to|covering|dealing\s+with)\b"
                      rf"|\b{ONE_PAPER}\s+(?:about|on|regarding)\b")
@@ -148,6 +159,13 @@ PAPERS_ON_PATTERN = (rf"\b(?:{PAPERS_NOUN}|research)\s+(?:about|on|regarding|con
 NO_SEARCH_PATTERN = r"\b(?:do\s+not|don['’]?t|without|no\s+need\s+to|stop)\s+(?:find|search|retriev|look)"
 # A paper named by its rank: "paper 2", "the second paper", "the last article"
 RANK_PATTERN = r"\b(?:essay|paper|article|study)\s*#?\s*\d+\b|\b(?:first|second|third|fourth|fifth|last)\s+(?:essay|paper|article|study)\b"
+# A paper named by its number alone: "number 2", "#3". Checked only when papers are on screen.
+NUMBER_PATTERN = r"(?:\bnumber\s*|\bno\.\s*|#)[1-9]\b"
+# Words that can point at LitScout itself. Only a message with one of them is checked with ABOUT_LITSCOUT_PROMPT.
+# Before the first search, "this" and "here" can only mean LitScout. After a search they usually mean the papers.
+LITSCOUT_WORDS_PATTERN = (r"\b(?:you|your|yours|u|ur|litscout|arxiv|keywords?|account|search|searches|searching"
+                          r"|(?:do|can|could|should|must|may)\s+i|how\s+do\s+i)\b")
+THIS_HERE_PATTERN = r"\b(?:this|here)\b"
 # Words that point at the papers on screen or at an earlier answer:
 # "these papers", "which one", "the authors", "any of them", "that approach", "you said"
 PAPER_WORDS = r"(?:papers?|essays?|articles?|studies|authors?|abstracts?|titles?|links?)"
@@ -160,8 +178,38 @@ POINTS_AT_PAPERS_PATTERN = (
     r"|\byou\s+(?:just\s+)?(?:said|mentioned|showed|listed|found|recommended|gave|wrote|meant?)\b"
     r"|\byour\s+(?:last\s+|previous\s+)?(?:answer|explanation|summary|list|ranking|recommendations?|reply|response)\b")
 
-# ---- The two prompts of the model step of classify_intent (_same_topic_or_new).
-# They are used only after a search, for a message that none of the patterns above decides.
+# ---- The three prompts that classify_intent can send. None is sent when a pattern above decides.
+# ABOUT_LITSCOUT_PROMPT: before a search starts on a message that did not ask for papers in so many
+# words, and that has a word such as "you" or "search": is the message about LitScout itself?
+# SAME_TOPIC_PROMPT and SUBJECT_PROMPT: after a search, for a message that no pattern decides.
+
+ABOUT_LITSCOUT_PROMPT = """You read one message that a student typed into LitScout, a program that searches arXiv for academic papers.
+Decide what the message is about. Answer with exactly one word: TOOL or TOPIC.
+
+TOOL: the message is about LitScout itself or about using it: what it is, who made it, what it can do, which fields or sources it covers, how it finds, picks, or ranks papers, how new its papers are, how to type a question, how long a search takes, whether it is free, what it remembers. A remark that asks for nothing is also TOOL.
+TOPIC: the message asks about a subject that papers could be written about, or asks LitScout to explain, find, or tell something about such a subject.
+
+Examples:
+"which subjects do you cover?" -> TOOL
+"do you only cover physics, or chemistry and medicine too?" -> TOOL
+"how long does one search take?" -> TOOL
+"do I have to type keywords?" -> TOOL
+"is this free?" -> TOOL
+"where do you get the papers from?" -> TOOL
+"how do you pick the papers?" -> TOOL
+"how new are the papers you find?" -> TOOL
+"what kind of questions can I ask you?" -> TOOL
+"can you search other websites too?" -> TOOL
+"are you a robot?" -> TOOL
+"my friend said I should try this" -> TOOL
+"can you explain how vaccines work?" -> TOPIC
+"how do you train a neural network with little data?" -> TOPIC
+"what do you know about black holes?" -> TOPIC
+"how do I measure the accuracy of a classifier?" -> TOPIC
+"can I use solar panels in cloudy places?" -> TOPIC
+"I need to learn about game theory" -> TOPIC
+
+Answer only TOOL or TOPIC."""
 
 # First question: is the message about the current topic, about a new subject, or small talk?
 SAME_TOPIC_PROMPT = """You sort one message from a student who is using LitScout, an assistant that finds academic papers.
@@ -485,8 +533,9 @@ Do not list new papers."""
     def classify_intent(self, question):
         """Which way one message goes: NEW_RESEARCH, FOLLOW_UP, or GENERAL_CHAT.
 
-        The first rule that matches decides. The model is asked only after a search
-        has found papers, and only when no rule matches (rule 9).
+        The first rule that matches decides. Rules 1 to 4 and 6 to 8 are patterns and
+        ask the model nothing. Rule 5 asks the model only about a message that has a
+        word such as "you" or "search". Rule 9 is the model step.
         """
         q = question.strip().lower()
         papers = (self.latest_report or {}).get("ranking") or []
@@ -494,29 +543,45 @@ Do not list new papers."""
         # 1. The message asks for a search in so many words: "find me papers ...", "change my topic to ...".
         if may_search and (re.search(CHANGE_TOPIC_PATTERN, q) or re.search(FIND_PAPERS_PATTERN, q)):
             return "NEW_RESEARCH"
-        # 2. It names a paper by rank: "paper 2", "the second paper".
-        if self.requested_ranks(question) or re.search(RANK_PATTERN, q):
+        # 2. It names a paper by rank: "paper 2", "the second paper". With papers on screen, also "number 2".
+        if self.requested_ranks(question) or re.search(RANK_PATTERN, q) or (papers and re.search(NUMBER_PATTERN, q)):
             return "FOLLOW_UP"
-        # 3. It starts with "search" or "look up", or it asks for more papers.
-        if may_search and (re.search(SEARCH_FIRST_PATTERN, q) or re.search(MORE_PAPERS_PATTERN, q)):
+        # 3. It asks for more papers or other papers.
+        if may_search and re.search(MORE_PAPERS_PATTERN, q):
             return "NEW_RESEARCH"
-        # 4. A greeting, thanks, or a question about LitScout.
+        # 4. A greeting, thanks, or a question such as "who are you?".
         if self.is_small_talk(question):
             return "GENERAL_CHAT"
-        # 5. No papers yet, so there is nothing to follow up on: a message that names a subject is a search.
+        # 5. No papers yet, so there is nothing to follow up on. A message that names a subject
+        #    is a search, unless it is about LitScout itself ("how long does a search take?").
         if not papers:
-            return "NEW_RESEARCH" if may_search and self._subject_words(question) else "GENERAL_CHAT"
+            if not may_search or not self._subject_words(question) or self._about_litscout(question):
+                return "GENERAL_CHAT"
+            return "NEW_RESEARCH"
         # 6. "don't search": answer from the papers on screen.
         if not may_search:
             return "FOLLOW_UP"
         # 7. It points at the papers on screen or at an earlier answer: "these papers", "which one", "you said".
         if re.search(POINTS_AT_PAPERS_PATTERN, q):
             return "FOLLOW_UP"
-        # 8. "papers about ...", "literature on ...".
-        if re.search(PAPERS_ON_PATTERN, q):
+        # 8. It starts with a request to search, or has "papers about ...", "literature on ...".
+        if re.search(SEARCH_FIRST_PATTERN, q) or re.search(PAPERS_ON_PATTERN, q):
             return "NEW_RESEARCH"
-        # 9. A question with none of these signs: the current topic, or a new one?
+        # 9. A message with none of these signs: the current topic, or a new one?
         return self._same_topic_or_new(question)
+
+    @staticmethod
+    def _without_fillers(text):
+        """A message without spoken filler words: "uh, so, like, can AI, you know, prove theorems?" -> "can AI, prove theorems?".
+
+        The model reads this version. With the fillers left in, it often cannot say what a message is about.
+        """
+        text = str(text)
+        for phrase in FILLER_PHRASES:
+            text = re.sub(rf"\b{phrase}\b", " ", text, flags=re.I)
+        text = " ".join(word for word in text.split() if word.lower().strip(",.!?;:") not in FILLER_WORDS)
+        text = re.sub(r",(?:\s*,)+", ",", re.sub(r"\s+([,.!?])", r"\1", text))
+        return re.sub(r"^[\s,.;:]+", "", text).strip()
 
     @staticmethod
     def _stem(word):
@@ -547,23 +612,41 @@ Do not list new papers."""
         except Exception:
             return ""
 
+    def _about_litscout(self, question):
+        """True when the model says a message is about LitScout itself, not about a research subject.
+
+        Asked before a search starts on a message that did not ask for papers in so many
+        words. The model is asked only when the message has a word that can point at
+        LitScout ("you", "search", "arxiv"; before the first search also "this" and "here").
+        Every other message is taken as a research subject, with no model call.
+        """
+        clean = self._without_fillers(question).lower()
+        papers = (self.latest_report or {}).get("ranking") or []
+        if not (re.search(LITSCOUT_WORDS_PATTERN, clean) or (not papers and re.search(THIS_HERE_PATTERN, clean))):
+            return False
+        return "TOOL" in self._short_answer(ABOUT_LITSCOUT_PROMPT, f'"{self._without_fillers(question)}" ->', 8).upper()
+
     def _same_topic_or_new(self, question):
         """Rule 9 of classify_intent: the model step, for a message that no pattern decides.
 
         A wrong new search costs minutes and replaces the papers on screen. So a search
-        starts only when three checks agree: the model says the message is about a
-        different subject, the model can name that subject, and the papers on screen
-        do not use the subject's words. In every other case the message is answered
-        from the papers (FOLLOW_UP), or it is small talk (GENERAL_CHAT).
+        starts only when every check agrees: the model says the message is about a
+        different subject, the message is not about LitScout itself, the model can name
+        the subject, and the papers on screen do not use the subject's words. In every
+        other case the message is answered from the papers (FOLLOW_UP), or it is small
+        talk (GENERAL_CHAT).
         """
+        clean = self._without_fillers(question)
         titles = [f"{rank}. {paper.get('title', '')}" for rank, paper in enumerate((self.latest_report or {}).get("ranking") or [], 1)]
-        context = "\n".join([f"Current topic: {self.last_research_question}", "Papers found:", *titles, "", f"Message: {question}"])
+        context = "\n".join([f"Current topic: {self.last_research_question}", "Papers found:", *titles, "", f"Message: {clean}"])
         answer = re.search(r"SAME|NEW|CHAT", self._short_answer(SAME_TOPIC_PROMPT, context, 8).upper())
         answer = answer.group(0) if answer else "SAME"
         if answer == "CHAT":
             return "GENERAL_CHAT"
         if answer == "NEW":
-            subject = self._short_answer(SUBJECT_PROMPT, f'"{question}" ->', 24)
+            if self._about_litscout(question):
+                return "GENERAL_CHAT"
+            subject = self._short_answer(SUBJECT_PROMPT, f'"{clean}" ->', 24)
             if subject and not re.fullmatch(r"\W*none\W*", subject, re.I) and self._new_subject_words(subject):
                 return "NEW_RESEARCH"
         return "FOLLOW_UP"
@@ -602,6 +685,7 @@ Do not list new papers."""
     def _subject_words(text):
         """The words of a text that can name a research subject, cut to 5 letters so "errors" matches "error"."""
         text = re.sub(r"['’][a-z]*", "", str(text).lower())  # "don't" -> "don", "people's" -> "people"
+        text = re.sub(r"([a-z])\1{2,}", r"\1", text)  # "heyyy" -> "hey", "sooo" -> "so"
         words = re.findall(r"[a-z0-9][a-z0-9-]+", text)
         return {word[:5] for word in words if word not in NOT_SUBJECT_WORDS and not word.isdigit()}
 
@@ -720,7 +804,7 @@ Do not list new papers."""
     @staticmethod
     def is_small_talk(question):
         """True for a greeting, thanks, or a question about LitScout itself: a message that needs no papers."""
-        q = str(question).strip().lower()
+        q = re.sub(r"([a-z])\1{2,}", r"\1", str(question).strip().lower())  # "heyyy" -> "hey"
         if re.fullmatch(SMALL_TALK_PATTERN, q) or re.fullmatch(ARE_YOU_PATTERN, q):
             return True
         # "what can you do?" is small talk. "what can you do about overfitting?" names a subject, so it is not.
