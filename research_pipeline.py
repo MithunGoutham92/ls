@@ -14,6 +14,8 @@ from llm.summarizer import summarize
 from llm.topic_explainer import explain_topic
 import llm.verifier as verifier_module
 
+# Adds a cited overview across the top papers. Set to False to turn it off.
+ENABLE_TOPIC_OVERVIEW = True
 
 # Pipeline settings: keep at most five final papers and cap API candidates to control runtime.
 AUDIENCE = "a new student in a research lab"
@@ -25,8 +27,6 @@ DEEP_SEARCH_PER_QUERY = 30
 FIRST_ROUND_TOTAL = 30
 EXTRA_ROUND_TOTAL = 24
 MAX_CANDIDATES_TOTAL = 126
-# Adds a cited overview across the top papers. Set to False to turn it off.
-ENABLE_TOPIC_OVERVIEW = True
 
 
 def progress(message, started=None):
@@ -35,149 +35,9 @@ def progress(message, started=None):
     print(f"[LitScout] {message}", flush=True)
 
 
-def alternative_queries(question, used_queries, rejected_titles, warnings):
-    """Ask the local model for new domain-specific search terms."""
-    try:
-        import ollama
-        prompt = """
-        Your task is to generate alternative academic search
-        queries for the original research question.
-
-        Before generating queries, identify:
-
-        1. Research subject: What is being studied?
-        2. Research objective: What does the user want to know?
-        3. Research constraints: What limitations did the user
-        explicitly specify?
-
-        MANDATORY RULES:
-
-        - Preserve both the research subject and objective
-        in every search query.
-        - Broaden the search vocabulary, not the research scope.
-        - Use synonyms, alternative terminology, subtopics,
-        and relevant methods.
-        - Do not introduce unrelated research objectives.
-        - Do not introduce artificial intelligence, machine
-        learning, or other technologies unless they directly
-        contribute to the original research objective.
-        - Do not change the research question merely because
-        previous searches returned insufficient results.
-        - Previous search queries may contain mistakes.
-        Always prioritize the original research question.
-        - Do not repeat previous queries or their near duplicates.
-        - Generate 3-5 distinct and relevant search queries.
-        - Quality is more important than quantity.
-
-        EXAMPLE 1:
-        Question: What are the treatment options for diabetes?
-
-        Research subject: Diabetes
-        Research objective: Treatment
-
-        Correct queries:
-        - diabetes pharmacological treatment
-        - diabetes lifestyle interventions
-        - insulin therapy effectiveness
-        - diabetes therapeutic interventions
-        - diabetes treatment clinical outcomes
-
-        Incorrect queries:
-        - diabetes diagnosis using artificial intelligence
-        - diabetic retinopathy detection
-        - diabetes risk prediction
-
-        Reason:
-        Diagnosis, detection, and prediction are different
-        research objectives from treatment.
-
-
-        EXAMPLE 2:
-
-        Question: How can heart attacks be prevented?
-
-        Research subject: Heart attacks
-        Research objective: Prevention
-
-        Correct queries:
-        - myocardial infarction primary prevention
-        - cardiovascular risk reduction interventions
-        - coronary heart disease prevention
-        - preventive cardiovascular therapies
-
-        Incorrect queries:
-        - heart attack emergency diagnosis
-        - myocardial infarction surgical treatment
-        - heart disease image classification
-
-        Reason:
-        The user is interested in prevention rather than
-        diagnosis or emergency treatment.
-
-
-        EXAMPLE 3:
-
-        Question: How does Hamiltonian mechanics work?
-
-        Research subject: Hamiltonian mechanics
-        Research objective: Theoretical understanding
-
-        Correct queries:
-        - Hamiltonian mechanics fundamentals
-        - Hamiltonian equations of motion
-        - canonical transformations
-        - Hamiltonian dynamical systems
-
-        Incorrect queries:
-        - economic mechanism design
-        - game theory mechanism optimization
-        - mechanism selection algorithms
-
-        Reason:
-        Similar terminology does not imply the same
-        research subject.
-
-
-        EXAMPLE 4:
-
-        Question: How can data chunking improve RAG performance?
-
-        Research subject: Data chunking in RAG
-        Research objective: Performance improvement
-
-        Correct queries:
-        - semantic chunking retrieval augmented generation
-        - chunk size optimization in RAG
-        - document segmentation retrieval accuracy
-        - chunking strategies for language models
-
-        Incorrect queries:
-        - large language model training
-        - database compression algorithms
-        - general artificial intelligence applications
-
-        Reason:
-        Every query must preserve the specific relationship
-        between chunking and retrieval performance.
-        """
-        result = ollama.generate(model="llama3.2", prompt=prompt + "\n" + json.dumps({
-            "question": question, "previous_queries": used_queries,
-            "rejected_titles": rejected_titles[-8:]}, ensure_ascii=False),
-            format="json", options={"temperature": 0.2})
-        values = json.loads(result["response"])["queries"]
-        if not isinstance(values, list):
-            raise ValueError("Expected a list of queries")
-        seen = {q.casefold() for q in used_queries}
-        fresh = []
-        for q in values:
-            if isinstance(q, str) and 2 <= len(q.split()) <= 8 and q.strip().casefold() not in seen:
-                fresh.append(q.strip())
-                seen.add(q.strip().casefold())
-        if fresh:
-            return fresh[:5]
-    except Exception as error:
-        warnings.append(f"Alternative query generation failed ({error}); retrying at greater depth.")
-    return []
+def _query_key(query):
+    """Normalize query wording so reordered words count as the same query."""
+    return tuple(sorted(re.findall(r"[a-z0-9]+", str(query).casefold())))
 
 
 def _safe_text(value):
@@ -365,8 +225,8 @@ def run(question, user_entries=None):
             "note": "",
         }
     progress(f"Clarification finished: {clarified}", started)
-    # 2) Convert the clarified question into arXiv search queries.
 
+    # 2) Convert the clarified question into arXiv search queries.
     progress("Step 2/8: generating search keywords (waiting for Ollama)...", started)
     try:
         queries = build_queries(clarified)
@@ -380,27 +240,13 @@ def run(question, user_entries=None):
     searched_ids = set()
 
     if not user_entries:
-        progress(
-            "Step 3/8: No recommended papers. Skipping verification.",
-            started
-        )
+        progress("Step 3/8: No recommended papers. Skipping verification.", started)
     else:
-        progress(
-            f"Step 3/8: verifying {len(user_entries)} recommended citation(s)...",
-            started
-        )
-
+        progress(f"Step 3/8: verifying {len(user_entries)} recommended citation(s)...", started)
         for index, entry in enumerate(user_entries, start=1):
-            progress(
-                f"Recommended citation {index}/{len(user_entries)}",
-                started
-            )
-
+            progress(f"Recommended citation {index}/{len(user_entries)}", started)
             try:
-                check, paper = _verify_and_screen(
-                    entry, clarified, criteria, started
-                )
-
+                check, paper = _verify_and_screen(entry, clarified, criteria, started)
             except Exception as error:
                 check = {
                     "doi": _entry_label(entry),
@@ -411,156 +257,132 @@ def run(question, user_entries=None):
                     "rank": None
                 }
                 paper = None
-
             citation_checks.append(check)
-
             verified = check.get("paper")
-
             identifier = _paper_id(verified) if isinstance(verified, dict) else None
             if paper is not None and identifier not in seen_ids:
                 fitting_papers.append(paper)
             if identifier:
                 seen_ids.add(identifier)
-
-            progress(
-                f"Citation status: {check.get('status', 'unknown')}",
-                started
-            )
+            progress(f"Citation status: {check.get('status', 'unknown')}", started)
 
     ungraded_citations = [paper for paper in fitting_papers if "grade" not in paper]
     if ungraded_citations:
         _grade_papers(clarified, ungraded_citations, warnings)
 
-    # 4) Search arXiv for additional papers.
+    # 4) Search arXiv using a fresh set of keywords in each round.
     progress("Step 4/8: searching arXiv...", started)
-
-    current_queries = list(queries)
-    used_queries = list(queries)
-    rejected_titles = []
+    current_queries = list(queries) or [fallback_query(clarified)]
+    used_queries = list(current_queries)
+    used_query_keys = {_query_key(query) for query in used_queries}
+    rejection_reasons = []
     rejected_candidates = []
-
-    if not current_queries:
-        current_queries = [fallback_query(clarified)]
+    page_offsets = {}
 
     for round_index in range(MAX_SEARCH_ROUNDS):
-
         if len(fitting_papers) >= TOP_N:
             break
-
-        remaining_capacity = (
-            MAX_CANDIDATES_TOTAL - len(searched_ids)
-        )
-
+        remaining_capacity = MAX_CANDIDATES_TOTAL - len(searched_ids)
         if remaining_capacity <= 0:
+            progress("Candidate limit reached; stopping search.", started)
             break
-
-        if round_index == 0:
-            round_limit = FIRST_ROUND_TOTAL
-        else:
-            round_limit = EXTRA_ROUND_TOTAL
-
+        round_limit = FIRST_ROUND_TOTAL if round_index == 0 else EXTRA_ROUND_TOTAL
         round_limit = min(round_limit, remaining_capacity)
-
-        progress(
-            f"Search round {round_index + 1}/{MAX_SEARCH_ROUNDS}",
-            started
-        )
-
+        progress(f"Search round {round_index + 1}/{MAX_SEARCH_ROUNDS}", started)
         progress(f"Search queries: {current_queries}", started)
         progress("Starting arXiv API call...", started)
-
         try:
             found = find_papers(
                 current_queries,
                 exclude_ids=seen_ids | searched_ids,
-                max_per_query=MAX_PER_QUERY if round_index == 0 else min(DEEP_SEARCH_PER_QUERY, MAX_PER_QUERY + 5 * round_index),
-                max_total=round_limit
+                max_per_query=(
+                    MAX_PER_QUERY if round_index == 0
+                    else min(DEEP_SEARCH_PER_QUERY, MAX_PER_QUERY + 5 * round_index)
+                ),
+                max_total=round_limit,
+                page_offsets=page_offsets,
             )
-
             progress("arXiv API call completed.", started)
-
         except Exception as error:
-            warnings.append(
-                f"arXiv search failed ({error})."
-            )
-            progress(f"Search failed: {error}", started)
-            found = []
-
-        if not found:
-            progress("No papers found in this round.", started)
-
-        else:
-            progress(
-                f"Found {len(found)} candidate papers.",
-                started
-            )
-
-            for index, paper in enumerate(found, start=1):
-
-                identifier = _paper_id(paper)
-
-                if not identifier:
-                    continue
-
-                if identifier in seen_ids or identifier in searched_ids:
-                    continue
-
-                searched_ids.add(identifier)
-
-                progress(
-                    f"Screening {index}/{len(found)}: "
-                    f"{paper.get('title', identifier)}",
-                    started
-                )
-
-                try:
-                    selected = _screen_paper(
-                        paper,
-                        clarified,
-                        criteria,
-                        "search"
-                    )
-
-                except Exception as error:
-                    warnings.append(
-                        f"Screening failed for {identifier}: {error}"
-                    )
-                    continue
-
-                if selected is not None:
-                    _grade_papers(clarified, [selected], warnings)
-                    grade = selected["grade"]
-                    if grade is not None and grade < MIN_RELEVANCE:
-                        progress(f"Excluded {identifier}: relevance grade {grade}/100.", started)
-                        continue
-                    fitting_papers.append(selected)
-
-                    progress(
-                        f"Included {identifier}. "
-                        f"Total: {len(fitting_papers)}",
-                        started
-                    )
-
-                else:
-                    rejected_candidates.append(paper)
-                    rejected_titles.append(paper.get("title", str(identifier)))
-                    progress(f"Screened out {identifier}; retained for possible review.", started)
-
-        # Finish evaluating the current round before choosing the top five.
-        if len(fitting_papers) >= TOP_N:
+            warnings.append(f"arXiv search failed ({error}).")
+            progress(f"Search failed; stopping further arXiv requests: {error}", started)
             break
 
-        if round_index + 1 < MAX_SEARCH_ROUNDS:
-            fresh = alternative_queries(clarified, used_queries, rejected_titles, warnings)
-            if fresh:
-                current_queries = fresh
-                used_queries.extend(fresh)
-                progress("Trying alternative search queries.", started)
-            else:
-                current_queries = list(queries) or [fallback_query(clarified)]
-                progress("Searching original queries at greater depth.", started)
+        if not found:
+            progress("No new papers found in this round.", started)
+        else:
+            progress(f"Found {len(found)} candidate papers.", started)
+            for index, paper in enumerate(found, start=1):
+                identifier = _paper_id(paper)
+                if not identifier:
+                    continue
+                if identifier in seen_ids or identifier in searched_ids:
+                    continue
+                searched_ids.add(identifier)
+                title = paper.get("title") or str(identifier)
+                progress(f"Screening {index}/{len(found)}: {title}", started)
+                try:
+                    selected = _screen_paper(paper, clarified, criteria, "search")
+                except Exception as error:
+                    warnings.append(f"Screening failed for {identifier}: {error}")
+                    rejection_reasons.append(f"{title}: screening failed because {error}")
+                    continue
+                if selected is None:
+                    rejected_candidates.append(paper)
+                    reason = _safe_text((paper.get("screening") or {}).get("reason")).strip()
+                    rejection_reasons.append(
+                        f"{title}: {reason or 'screening found it outside the research question'}"
+                    )
+                    progress(f"Screened out {identifier}.", started)
+                    continue
+                _grade_papers(clarified, [selected], warnings)
+                grade = selected.get("grade")
+                if grade is not None and grade < MIN_RELEVANCE:
+                    reason = _safe_text(selected.get("reason")).strip()
+                    rejection_reasons.append(
+                        f"{title}: relevance grade {grade}/100" + (f"; {reason}" if reason else "")
+                    )
+                    progress(f"Excluded {identifier}: relevance grade {grade}/100.", started)
+                    continue
+                fitting_papers.append(selected)
+                progress(f"Included {identifier}. Total: {len(fitting_papers)}", started)
+                if len(fitting_papers) >= TOP_N:
+                    break
 
-    # A strong relevance grade can rescue a screening false negative.
+        if len(fitting_papers) >= TOP_N:
+            break
+        if round_index + 1 >= MAX_SEARCH_ROUNDS:
+            break
+
+        # Never fall back to original queries with a larger max_results value.
+        # Generate fresh keyword queries and feed the model the rejected-paper feedback.
+        progress("Generating fresh follow-up search queries...", started)
+        try:
+            generated = build_queries(
+                clarified,
+                earlier_queries=used_queries,
+                rejection_reasons=list(dict.fromkeys(rejection_reasons))[-8:],
+            )
+        except Exception as error:
+            warnings.append(f"Could not generate new search queries; stopping search ({error}).")
+            progress(f"No follow-up queries available: {error}", started)
+            break
+        fresh_queries = []
+        for query in generated:
+            key = _query_key(query)
+            if not key or key in used_query_keys:
+                continue
+            fresh_queries.append(query)
+            used_query_keys.add(key)
+        if not fresh_queries:
+            warnings.append("Search stopped because no new, distinct queries were generated.")
+            progress("No new distinct queries; stopping instead of repeating searches.", started)
+            break
+        current_queries = fresh_queries
+        used_queries.extend(fresh_queries)
+        progress("Searching with newly generated queries.", started)
+
+    # A strong relevance grade can rescue screening false negatives.
     if len(fitting_papers) < TOP_N and rejected_candidates:
         progress("Reconsidering screened-out papers using relevance grading.", started)
         for paper in rejected_candidates:
@@ -571,22 +393,17 @@ def run(question, user_entries=None):
                 fitting_papers.append(paper)
                 progress(f"Recovered {_paper_id(paper)}: relevance grade {grade}/100.", started)
 
-    progress(
-        f"Search completed. Found {len(fitting_papers)} relevant papers.",
-        started
-    )
+    progress(f"Search completed. Found {len(fitting_papers)} relevant papers.", started)
 
     # 5) Rank screened papers; run slower enrichment only for the top five.
     if len(fitting_papers) < TOP_N:
         warnings.append(f"Found {len(fitting_papers)} relevant paper(s), fewer than {TOP_N}.")
-
     ranking = _rank_papers(fitting_papers)
     for rank_number, paper in enumerate(ranking, start=1):
         paper["rank"] = rank_number
     top_papers = ranking[:TOP_N]
 
     # 6) Extract key details and summarize each of the top five papers.
-
     for index, paper in enumerate(top_papers, start=1):
         identifier = _paper_id(paper) or f"paper {index}"
         progress(f"Extracting details {index}/{len(top_papers)}: {identifier} (waiting for Ollama)...", started)
@@ -614,9 +431,8 @@ def run(question, user_entries=None):
             paper["explanation"] = paper["quote"] = ""
             warnings.append(f"Explanation failed for {identifier} ({error}).")
 
-    # 7b) Optional: one overview across the top papers, citing their abstract sentences.
+    # Optional cited overview across the selected papers.
     topic_overview = add_topic_overview(original_question, top_papers, warnings, started)
-
     ranks = {_paper_id(paper): paper.get("rank") for paper in ranking}
     for check in citation_checks:
         paper = check.get("paper")
@@ -625,13 +441,13 @@ def run(question, user_entries=None):
             if check.get("status") == "real_fits" and check["rank"] is not None and check["rank"] > TOP_N:
                 check["message"] = "The paper is real and relevant, but five other papers ranked higher."
 
-
     # 8) Return the complete report to main() for formatting and printing.
     progress("Pipeline complete; formatting report.", started)
     return {"original_question": original_question, "clarified_question": clarified,
             "is_clear": clarification.get("is_clear", False), "note": clarification.get("note", ""),
             "queries": used_queries, "citation_checks": citation_checks,
-            "ranking": top_papers, "warnings": warnings, "topic_overview": topic_overview}
+            "ranking": top_papers, "warnings": warnings,
+            "topic_overview": topic_overview}
 
 
 def format_report(report):
@@ -640,7 +456,6 @@ def format_report(report):
     if not report.get("is_clear") and report.get("note"):
         lines.append(f"Clarification note: {report['note']}")
     lines.append("Search queries: " + "; ".join(report.get("queries", [])))
-
     if report.get("citation_checks"):
         lines.extend(["", "YOUR RECOMMENDED PAPERS"])
         for check in report["citation_checks"]:
@@ -684,7 +499,6 @@ def format_report(report):
     if overview:
         lines.extend(["", "OVERVIEW ACROSS THESE PAPERS", overview["text"], "Abstract evidence:"])
         lines.extend(f'- [{reference}] "{quote}"' for reference, quote in overview["evidence"].items())
-
     if report.get("warnings"):
         lines.extend(["", "Warnings:"])
         lines.extend("- " + warning for warning in report["warnings"])
@@ -704,20 +518,16 @@ def _read_user_papers():
             continue
         entries.append(entry)
 
-def _run_and_print(question, entries=None):
 
+def _run_and_print(question, entries=None):
     if entries is None:
         entries = []
-
     progress(f"Research question: {question}")
-
     if not entries:
         progress("No recommended papers. Searching automatically.")
     else:
         progress(f"Received {len(entries)} recommended papers.")
-
     report = run(question, entries)
-
     print("\n" + format_report(report), flush=True)
 
 
