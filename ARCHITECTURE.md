@@ -2,8 +2,8 @@
 
 This file describes how LitScout is built today: what each feature does, how a request moves through the program, what every file and function is for, and how the current code measures up against the Phase 3 rubric.
 
-- **Code described:** branch `phase3-paper-comparison`, commit `10c3b3b` ("Update README documentation").
-- **Checked on:** December 11, 2026, by reading every file and by running the program with `llama3.2`. Section 10 lists exactly what was run.
+- **Code described:** branch `phase3-paper-comparison`, commit `f002f8d`, plus changes to `main_chat.py`, `web_app.py`, and one line of `llm/arxiv_api.py` made later on December 11, 2026, that are not committed yet: the tool call (section 5.2), the one-paper lookup (section 5.8), the web chat that answers from the papers (section 5.4), and the context-window display (section 12).
+- **Checked on:** December 11, 2026, by reading every file and by running the program with `llama3.2`. Section 10 lists exactly what was run. The rubric analysis in section 9 was measured at commit `10c3b3b`; the note at its top says what has changed since.
 - **Words used here:** "the model" means `llama3.2` running in Ollama. "Terminal" means the command line. "Was seen" means it happened in a run on that day.
 
 Contents:
@@ -19,6 +19,7 @@ Contents:
 9. [Phase 3 rubric analysis](#9-phase-3-rubric-analysis), with the list of known problems in 9.9
 10. [How this review was done](#10-how-this-review-was-done)
 11. [Mac setup for arXiv](#11-mac-setup-for-arxiv)
+12. [Context window](#12-context-window): what it is, how to see it, and what LitScout does when it fills up
 
 ## 1. LitScout in one paragraph
 
@@ -46,6 +47,8 @@ flowchart TD
         C["compare_recommendations()<br/>comparison table"]
         M["answer_from_memory()<br/>answer from the saved papers"]
         S["analyze_supplied()<br/>papers supplied as JSON"]
+        TC["plan_tool_call(), run_tool_call()<br/>the model calls research or find_paper"]
+        FP["find_paper()<br/>one named paper, looked up on arXiv"]
         L[("latest_report<br/>the last ranked papers")]
     end
 
@@ -54,14 +57,18 @@ flowchart TD
     T --> R
     R -- "comparison request" --> C
     R -- "follow-up or small talk" --> M
-    R -- "new research" --> P
+    R -- "new research" --> TC
+    W -- "Search mode" --> TC
+    TC -- "research(question)" --> P
+    TC -- "find_paper(reference)" --> FP
+    FP --> L
     F -- "question and recommended papers" --> P
     F -- "papers with their own text" --> S
-    W -- "Search mode" --> P
     W -- "Search mode with a JSON upload" --> S
     W -- "reply after a search" --> M
     W -- "Chat mode: comparison request" --> C
-    W -- "Chat mode: any other message" --> G
+    W -- "Chat mode: a question, once papers are found" --> M
+    W -- "Chat mode: small talk, or no papers yet" --> G
 
     subgraph P["Search pipeline: run() in research_pipeline.py"]
         direction TB
@@ -89,6 +96,9 @@ flowchart TD
     S -. "ollama.generate()" .-> O
     P -. "web requests" .-> AX
     R -. "ollama.chat()" .-> O
+    TC -. "ollama.chat() with tools" .-> O
+    FP -. "ollama.generate()" .-> O
+    FP -. "web requests" .-> AX
     C -. "ollama.chat()" .-> O
     M -. "ollama.chat()" .-> O
     G -. "ollama.chat()" .-> O
@@ -101,6 +111,7 @@ How to read it:
 
 - **Three layers.** The entry points take the user's words. The conversation layer decides what kind of message it is and keeps the last report. The search pipeline turns one question into one report.
 - **Two kinds of model call.** Everything that answers the user directly uses `ollama.chat()`. Every step inside a search uses `ollama.generate()`.
+- **A search starts with a tool call.** In the terminal conversation and the web page, the model calls one of two tools: `research` for a question or a topic, or `find_paper` for one named paper. LitScout checks the call, shows it, and runs it. File mode calls the pipeline directly.
 - **One memory.** `latest_report` holds the ranked papers of the last search. Follow-up answers and comparisons read from it, so they need no new search.
 - **`main.py` and `main_adjust.py` are separate.** They are the Phase 2 programs. Nothing else imports them, and they do not import `research_pipeline.py`.
 
@@ -128,6 +139,8 @@ ls-baker/
 │   └── utils.py               Shared helpers: files, JSON, sentence splitting
 ├── test_paper_comparison.py   10 tests of comparison, with fixed model answers
 ├── test_topic_explainer.py    14 tests of the overview, with fixed model answers
+├── test_tool_call.py          24 tests of the tool call and the one-paper lookup, with fixed answers
+├── test_context_window.py     7 tests of the context-window counts and warnings
 ├── score.py                   Phase 1 scoring script for five of the tools
 ├── data/
 │   ├── cases.json             10 papers used by score.py
@@ -135,7 +148,7 @@ ls-baker/
 │   └── verifier_test.json     17 recommended-paper entries for llm/verifier.py
 ├── test2.json                 10 sample requests
 ├── TEST3.json                 3 sample requests
-├── requirements.txt           One line: ollama>=0.6
+├── requirements.txt           Two lines: ollama>=0.6 and streamlit>=1.27
 ├── README.md
 └── ARCHITECTURE.md            This file
 ```
@@ -163,7 +176,10 @@ What depends on what:
 | Requests from a file | Phase 2 | `python3 main_chat.py requests.json` | One report per request in the file | `main` in `main_chat.py` |
 | Topic overview | New | Automatic, in every report that ranks 2 or more papers | Up to 5 short claims about what the papers say, each followed by the abstract sentences it rests on, such as `[#2 S3]`, and then those sentences in full | `llm/topic_explainer.py` |
 | Terminal conversation | New | `python3 main_chat.py` | Each message is handled as a new search, a question about the papers already found, a comparison, or small talk | `LitScout.chat` in `main_chat.py` |
-| Follow-up questions | New | In the terminal conversation, after a search: "explain paper 2 in plain words" | An answer written from the saved abstracts. For one named paper, the reply starts with "Essay 2:" and the paper's title. | `answer_from_memory` in `main_chat.py` |
+| Find one paper | New | The terminal conversation, or the web page's Search mode: send a paper's title, arXiv link, arXiv ID, or DOI | That one paper from arXiv: its title, link, a plain-English explanation, a quote, a summary, and key details. No overview and no offer to compare, because one paper is not a list of suggestions. If the paper is not found, the reason, and for a title the closest titles on arXiv. | `find_paper` in `main_chat.py` |
+| Tool call | New | Automatic, at the start of every search in the terminal conversation and in the web page | The model calls a function: `research(question)` for a question or a topic, or `find_paper(reference)` for one named paper. LitScout checks the call, runs it once, and shows it: a progress line in the terminal; a status box, a chat line, and a caption in the library on the web page. | `plan_tool_call` and `run_tool_call` in `main_chat.py` |
+| Context-window display | New | Automatic: a bar in the web page's sidebar, and a warning line in the terminal | How many tokens the last reply used out of its window, and a warning to start a new conversation when the window is almost full or full | `context_usage` and `context_warning` in `main_chat.py`; the sidebar in `web_app.py` |
+| Follow-up questions | New | In the terminal conversation or the web page's Chat mode, after a search: "explain paper 2 in plain words" | An answer written from the saved abstracts. For one named paper, the reply starts with "Essay 2:" and the paper's title. | `answer_from_memory` in `main_chat.py` |
 | Compare papers | New | In the terminal or the web page, after a search: "compare 1, 3" | A table with one column per paper and four rows: research question, method, data or setting, reported finding. Each cell is a quote with its sentence label, such as (#1 S3). | `llm/paper_comparison.py` |
 | Web page | New | `python3 -m streamlit run web_app.py` | A chat on the left with a Chat mode and a Search mode. On the right, a "Research library" with every paper found, the overview, and a button to download each report. | `web_app.py` |
 | Supplied papers | New | Web page: upload a JSON list of papers. File mode: a request with `top_papers`. | The supplied papers graded and ranked against the question, with no arXiv search and no check that the papers are real | `analyze_supplied` in `main_chat.py` |
@@ -191,13 +207,18 @@ flowchart TD
     C -- "no" --> C1["Reply that says what to type"]
     C -- "yes" --> C2["compare_papers()<br/>one ollama.chat() call"]
     C2 --> C3["Comparison table"]
-    B -- "no" --> D{"classify_intent()"}
+    B -- "no" --> N{"Does the message name one paper outright?<br/>a DOI, a link, a quoted title"}
+    N -- "yes" --> F
+    N -- "no" --> D{"classify_intent()"}
     D -- "NEW_RESEARCH" --> E{"Does the message name a topic?"}
     E -- "no, and there is no earlier topic" --> E1["Reply: What research topic would you<br/>like me to search for?"]
     E -- "no, so reuse the last topic" --> F
-    E -- "yes" --> F["ollama.chat() with the research tool<br/>the tool call is not used"]
-    F --> G["run(topic)"]
-    G --> H["format_report(), then the comparison hint"]
+    E -- "yes" --> F["plan_tool_call()<br/>ollama.chat() with the tools research and find_paper"]
+    F --> F1{"One paper? It is named outright,<br/>or arXiv has a paper with exactly this title"}
+    F1 -- "yes" --> P1["run_tool_call()<br/>find_paper(reference)"]
+    P1 --> P2["The one paper, or why it was not found<br/>no overview and no comparison hint"]
+    F1 -- "no" --> G["run_tool_call()<br/>research(question)"]
+    G --> H["format_report(), then the comparison hint<br/>when 2 or more papers are ranked"]
     D -- "FOLLOW_UP" --> I["answer_from_memory()<br/>ollama.chat() with the abstracts"]
     D -- "GENERAL_CHAT" --> J["answer_from_memory()<br/>ollama.chat() with no papers"]
 ```
@@ -211,11 +232,21 @@ flowchart TD
 5. Nothing has been searched yet, the message starts with a question word ("how", "what", "why", "explain", "tell me about"), and it does not say "you" or "LitScout": `NEW_RESEARCH`.
 6. Otherwise one `ollama.chat()` call returns one of the three names. If the answer is not one of them: `FOLLOW_UP` when a report exists, and `NEW_RESEARCH` when none does.
 
-**How the topic of a new search is chosen.**
+**How a new search runs: the tool call.**
 
-- "find me some papers", with no topic in it, repeats the last topic. If there is no last topic, the reply is "What research topic would you like me to search for?"
-- Otherwise the topic is the user's own words. "change my topic to" is cut from the front, and "find me some papers" is cut from the end.
-- One `ollama.chat()` call is made with the `research` tool. The program then calls `run` with the topic above whether or not the model called the tool, and it ignores the question the model passed to the tool.
+1. **Pick the text to search.** `_search_text` takes the user's own words, with "change my topic to" cut from the front and "find me some papers" cut from the end. If the message names no subject at all ("find me some papers", "Great, find me five more papers."), the last topic is used again. If there is no last topic, the reply is "What research topic would you like me to search for?" and nothing runs.
+2. **Ask the model to call a tool.** `plan_tool_call` sends that text to `ollama.chat()` with two tools. `research(question)` is for a question or a topic. `find_paper(reference)` is for one named paper: a title, an arXiv link, an arXiv ID, or a DOI. The system message tells the model to call exactly one of them, once. The reply is capped at 120 tokens.
+3. **Check which function fits.** The model's choice is not the last word. `find_paper` runs when the message names one paper outright (a DOI, a link, an ID, a title in quotes, or wording such as "find the paper ..."), or when arXiv has a paper with exactly the title that was typed. Otherwise `research` runs. LitScout asks arXiv about the title when the model called `find_paper`, or when the text has 4 or more words and is not worded as a question. Section 5.8 describes the lookup.
+4. **Check the question.** For `research`, the question must be a faithful copy: the user's words with nothing removed but filler words ("umm", "like", "you know"). If the model shortened, reworded, or added to the question, or made no call at all, LitScout searches the user's own words. Whenever the call that runs is not exactly the model's own, the call's `note` says why.
+5. **Show the call.** The terminal prints it, for example `[LitScout] Tool call: research(question="how do self-driving cars see the road when it snows")`. Section 5.4 says how the web page shows it.
+6. **Run it once.** `run_tool_call` calls the function through `self.tools`. Only the model's first call is used, so one message starts one search.
+7. **Give the report to the user.** The report records the call (`tool_call`), the question that was searched (`search_question`), and, as `original_question`, what the user typed. The comparison hint is added only to a ranked list of 2 or more papers. The model's call and a short result are also added to `messages`, as an `assistant` message with `tool_calls` and a `tool` message. Later answers do not read those two messages.
+
+A message that names one paper outright skips `classify_intent` and goes straight to step 2.
+
+**Why the check is strict.** In a trial on 24 messages, the model called the tool 23 times, and 15 of its questions were faithful copies. The others had dropped or added words, and that changes what is searched. For "how to prevent heart attack" the model passed "prevent heart attack", which the question cleaner then turned into "What is the cause of a heart attack?". With an earlier wording of the prompt, the model also added things the user never said ("AI tools like Deep Dream or Prisma").
+
+**Why the report is not sent back to the model.** The usual tool-call pattern returns the tool's result to the model, which then writes a closing reply. That was tried. In 8 of 8 tries the closing reply contained paper records the model had made up, and one reply with no length cap never ended. So the `research` tool returns its report straight to the user, and the list of papers always comes from the code.
 
 **How a follow-up is answered.** `answer_from_memory` builds a JSON object with the topic, the ranks the user named, the chosen papers, and the question. It sends that to `ollama.chat()` with a prompt that tells the model to use only the supplied abstracts.
 
@@ -280,30 +311,37 @@ flowchart TD
     B -- "chat" --> D{"What was typed?"}
     D -- "Search Article" --> C2
     D -- "a comparison request" --> D1["agent.compare_recommendations()"]
-    D -- "anything else" --> D2["_general_chat()<br/>ollama.chat() without the papers"]
+    D -- "a request to find papers,<br/>or a DOI or an arXiv link" --> D3["Fixed reply: type Search Article first"]
+    D -- "any other question,<br/>once papers are found" --> D4["agent.answer_from_memory()<br/>ollama.chat() with the abstracts"]
+    D -- "small talk, or no papers yet" --> D2["_general_chat()<br/>ollama.chat() without the papers"]
     B -- "search" --> E{"JSON file uploaded?"}
     E -- "yes" --> E1["analyze_supplied()"]
-    E -- "no" --> E2["run(question)"]
-    E1 --> F["Report added to the Research library"]
-    E2 --> F
-    F --> G["Reply: agent.answer_from_memory(),<br/>then the overview and the comparison hint"]
+    E -- "no" --> E2["plan_tool_call(), then run_tool_call()<br/>shown as Tool call: research(...) or find_paper(...)"]
+    E2 -- "find_paper" --> H["Reply: the one paper, or why it was not found<br/>no overview and no comparison hint"]
+    E2 -- "research" --> F["Report added to the Research library"]
+    E1 --> F
+    F --> G["Reply: agent.answer_from_memory(), then the overview and<br/>the comparison hint when 2 or more papers are ranked"]
     G --> C1
+    H -- "found" --> C1
 ```
 
 1. A new conversation starts with "Welcome to LitScout, Do you want to chat with me or search for ArXiv articles? (please type in Chat or Search)". Until the user types `Chat` or `Search`, every other message gets "Please type **Chat** or **Search** to choose a mode."
 2. **Search mode** takes exactly one message as the research question.
-   - With an uploaded JSON file, `analyze_supplied` ranks the uploaded papers. With no file, `run(question)` searches arXiv. No recommended papers are passed, so nothing is checked against arXiv as a citation.
-   - The report is added to the "Research library" column on the right.
-   - The chat reply is written by `agent.answer_from_memory(question, "FOLLOW_UP")`: the model answers the research question from the ranked abstracts. The overview text and the comparison hint are added after it. If no paper was ranked, the reply is `format_report(report)`.
-   - The mode goes back to `chat`.
+   - With an uploaded JSON file, `analyze_supplied` ranks the uploaded papers. With no file, the search goes through the tool call of section 5.2: `agent.plan_tool_call(question)`, then `agent.run_tool_call(call)`. No recommended papers are passed, so nothing is checked against arXiv as a citation.
+   - **The page shows the tool call in three places.** While the search runs, a status box reads "Tool call: research" with the call inside it, such as `research(question="how do self-driving cars see the road when it snows")`. The chat reply then starts with the same line, after "**Tool call:**". The Research library repeats it as a caption under the report's heading. If LitScout replaced the model's question with the user's own words, or ran the tool without a call from the model, a short note says so.
+   - **One named paper.** When the tool call is `find_paper`, the reply is that paper as `format_lookup` lays it out: title, link, plain-English explanation, quote, summary, and key details. There is no overview and no comparison hint. The paper joins the Research library, and the mode goes back to `chat`. If the paper was not found, the reply says why, nothing is added to the library, and the page stays in Search mode.
+   - **A ranked list.** The report is added to the "Research library" column on the right. The chat reply is written by `agent.answer_from_memory(question, "FOLLOW_UP")`: the model answers the research question from the ranked abstracts. The overview text and the comparison hint are added after it, and only when 2 or more papers were ranked. If no paper was ranked, the reply is `format_report(report)`. The mode goes back to `chat`.
 3. **Chat mode.**
    - `Search Article` switches to Search mode.
    - A comparison request goes to `agent.compare_recommendations`, the same code the terminal uses.
-   - Any other message goes to `_general_chat`. It sends `ollama.chat()` a short system prompt and the last 12 general-chat messages. **The search question, the reply after a search, and the papers are not in that list.** The text `(If you want to search for ArXiv Articles, then type "Search Article")` is added to every reply.
-4. **The sidebar** has a "New conversation" button, a check box "Find or add research papers" (when it is off, Search mode replies "Research is turned off."), and the JSON upload.
-5. **Several passes per message.** The script saves the user's message and reruns, reruns once more so the message is on screen, and only then does the work and reruns to show the reply.
+   - A request to find papers ("find me papers about ..."), or a message with a DOI or an arXiv link, gets a fixed reply: "I can search arXiv for that. Type **Search Article** first. Then send your question, or one paper's title, link, or DOI." The chat never searches, and it never lists papers of its own.
+   - **Once a search has found papers, any other message that is not small talk is answered from those papers.** It goes to `agent.answer_from_memory(question, "FOLLOW_UP")`, the same code the terminal uses, so "explain paper 2 in plain words" explains paper 2.
+   - Small talk (a greeting, thanks, a question about LitScout itself), and every message before the first search, goes to `_general_chat`. It sends `ollama.chat()` a short system prompt and the last 12 general-chat messages, with no papers. The text `(If you want to search for ArXiv Articles, then type "Search Article")` is added to every reply.
+4. **The sidebar** has a "New conversation" button, a check box "Find or add research papers" (when it is off, Search mode replies "Research is turned off."), the JSON upload, and a "Context window" bar: the tokens the last reply used out of its window, such as "660 of 4,096 tokens (16%)". Section 12 explains it.
+5. **Context warnings.** Under the chat, the page shows a warning when the last reply used 80% or more of its window, and an error when the window is full. Both say that the oldest messages are cut off and ask the user to click "New conversation".
+6. **Several passes per message.** The script saves the user's message and reruns, reruns once more so the message is on screen, and only then does the work and reruns to show the reply.
 
-The page does not use `LitScout.chat` or `classify_intent`. The user picks the mode by typing a word. Because the general chat is never given the papers, a follow-up question in the web page cannot be answered from them (problem 7).
+The page does not use `LitScout.chat` or `classify_intent`. The user picks the mode by typing a word. In Chat mode two simple checks in `main_chat.py`, `asks_to_search` and `is_small_talk`, decide who answers a message.
 
 ### 5.5 A comparison
 
@@ -339,6 +377,25 @@ This is `analyze_supplied(question, papers)` in `main_chat.py`.
 
 In file mode a request counts as supplied papers when it has a `top_papers` list, or when **every** item of `papers` is an object that carries `paper_text`, `abstract`, or `content`.
 
+### 5.8 Looking up one paper
+
+This is `find_paper(reference)` in `main_chat.py`. It runs when the tool call of section 5.2 settles on one paper. It asks arXiv for that paper and never searches a topic.
+
+| What was sent | What `find_paper` does | The reply |
+|---|---|---|
+| An arXiv DOI, an arXiv link, or an arXiv ID | `parse_arxiv_id`, then `fetch_paper` | The paper. If arXiv has no such paper: "No paper exists on arXiv with this DOI, link, or ID." |
+| A DOI of another publisher | Nothing is asked | "This is not an arXiv DOI, so the paper cannot be looked up on arXiv." |
+| A title | `search_by_title`, then the paper whose title is exactly the one sent. Capital letters, accents, punctuation, and spaces do not count. | The paper. If no title matches exactly: "No arXiv paper has exactly this title.", and the closest titles on arXiv with their links. |
+| Anything, when arXiv cannot be reached | | "arXiv could not be asked, so the paper could not be looked up." with the cause |
+
+When the paper is found, `extract`, `summarize`, and `explain` run on it, as they do on a ranked paper. The result is a Report of the kind `paper_lookup`, with that one paper at rank 1.
+
+What the user sees is laid out by `format_lookup`: "Found on arXiv:" and the title, the link, the plain-English explanation, a quote, the summary, and the key details. A lookup never gets an overview across papers or the offer to compare. Those belong to a list of suggested papers.
+
+After a lookup the paper is the latest report, so follow-up questions are about it. When nothing was found, the earlier papers stay the latest report.
+
+**Why a title is checked against arXiv.** A bare title such as "Attention is All You Need" used to be cleaned into the question "What is Attention is All You Need?" and searched as a topic. The real paper was never fetched, two other papers were ranked, and the reply described one of them as "the paper you requested". In a trial on 24 messages the model chose the right tool 22 times; it missed a title typed in lowercase letters. So the code also asks arXiv whether a paper has exactly that title.
+
 ## 6. Shared data
 
 All of these are plain Python dictionaries.
@@ -346,7 +403,10 @@ All of these are plain Python dictionaries.
 - **Paper:** `arxiv_id`, `title`, `abstract`, `link`, `paper_text`, `source` (`"user"` or `"search"`). Later steps add `screening`, `grade`, `reason`, `rank`, `details`, `summary`, `explanation`, `quote`. A paper found by `find_papers` in `research_pipeline.py` also has `search_query`. A supplied paper has `id` (its position in the list) and no `arxiv_id`.
 - **`paper_text`:** the abstract with one numbered sentence per line: `"[S1] ...\n[S2] ..."`. Every tool reads this, and the labels are how quotes are looked up.
 - **CitationCheck:** `doi`, `status`, `message`, `mismatches`, `paper`, `rank`. `check_citation` sets `status` to `real`, `broken`, or `unchecked`. `run` changes `real` to `real_fits` or `real_not_fit`.
-- **Report:** `original_question`, `clarified_question`, `is_clear`, `note`, `queries`, `citation_checks`, `ranking` (the top 5 Papers), `warnings`, `topic_overview`. A supplied-papers report has only `original_question`, `clarified_question`, `is_clear`, `ranking`, `warnings`, and `topic_overview`.
+- **Report:** `original_question`, `clarified_question`, `is_clear`, `note`, `queries`, `citation_checks`, `ranking` (the top 5 Papers), `warnings`, `topic_overview`. A supplied-papers report has only `original_question`, `clarified_question`, `is_clear`, `ranking`, `warnings`, and `topic_overview`. A report that came through a tool call also has `search_question` (the question the tool searched, or the paper's title after a lookup) and `tool_call`, and its `original_question` is what the user typed.
+- **Lookup report:** a Report with `kind` set to `"paper_lookup"`, at most one paper in `ranking`, no `topic_overview`, and `lookup`: the `reference` that was sent, a `status` (`found`, `not_found`, or `unchecked`), a `message`, and the `closest` titles when a title did not match.
+- **Tool call:** `name` (the function: `"research"` or `"find_paper"`), `arguments` (what it is run with), `text` (the call as one line, such as `research(question="...")`), `called_by_model` (true when the model called this same function), `note` (why the call is not exactly the model's own, or empty), `user_message`, and `reused_topic`. The report keeps the first five.
+- **Context usage:** `label` (which call), `read` (tokens the model read), `written` (tokens it wrote), `used` (their sum), and `limit` (the call's context window).
 - **Topic overview:** `None`, or `text`, `claims` (each with `text` and `citations`), and `evidence` (reference to sentence).
 - **Request file:** a list of `{"question": "...", "papers": [...]}`. One request object on its own is also accepted. Each item of `papers` is a DOI string, or an object with some of `doi`, `title`, `abstract`.
 - **Upload file for the web page:** a list of `{"title": "...", "abstract": "...", "url": "..."}`. An object with a `top_papers` or `papers` list is also accepted.
@@ -358,10 +418,10 @@ Every call uses `llama3.2`.
 | Where | Call | Answer format | Options |
 |---|---|---|---|
 | `classify_intent` in `main_chat.py` | `ollama.chat()` | One of three names, as text | temperature 0 |
-| `chat` in `main_chat.py` (the `research` tool) | `ollama.chat()` with `tools` | A tool call | temperature 0 |
-| `answer_from_memory` in `main_chat.py` | `ollama.chat()` | Free text | temperature 0, `num_ctx` 16384 |
+| `_model_tool_call` in `main_chat.py` (the `research` and `find_paper` tools) | `ollama.chat()` with `tools` | A tool call | temperature 0, at most 120 tokens |
+| `answer_from_memory` in `main_chat.py` | `ollama.chat()` | Free text | temperature 0, `num_ctx` 16384 (`ANSWER_NUM_CTX`) |
 | `compare_papers` in `llm/paper_comparison.py` | `ollama.chat()` | JSON that must match a schema | temperature 0, `num_ctx` 12288 |
-| `_general_chat` in `web_app.py` | `ollama.chat()` | Free text | temperature 0 |
+| `_general_chat` in `web_app.py` | `ollama.chat()` | Free text | temperature 0, `num_ctx` 4096 (`CHAT_NUM_CTX`) |
 | `clarify_question` | `ollama.generate()` | JSON | temperature 0 |
 | `build_queries` | `ollama.generate()` | JSON that must match a schema | temperature 0 |
 | `screen` | `ollama.generate()` | JSON | temperature 0, at most 500 tokens |
@@ -371,59 +431,87 @@ Every call uses `llama3.2`.
 | `explain` | `ollama.generate()`, twice per try | JSON that must match a schema | temperature 0, seed 42, at most 250 tokens (40 for the support check) |
 | `explain_topic` | `ollama.generate()`, once for the claims and once or twice per claim | JSON that must match a schema | temperature 0, seed 42, `num_ctx` 8192, at most 700 tokens (40 for each check) |
 
-No model is used by `llm/arxiv_api.py`, `llm/verifier.py`, `format_report`, or the code that looks up every quote.
+`find_paper` makes no model call of its own. It runs `extract`, `summarize`, and `explain` on the one paper.
 
-**One side effect of the mixed `num_ctx` values.** Ollama loads the model again each time a call asks for a different context size. Its log for the test runs shows "reloading model ... runner options changed" each time the program moved between a call with no `num_ctx` (4096 on this computer) and a call with 8192, 12288, or 16384. Each reload took about 1 second here.
+No model is used by `llm/arxiv_api.py`, `llm/verifier.py`, `format_report`, `format_lookup`, or the code that looks up every quote.
+
+**One side effect of the mixed `num_ctx` values.** Ollama loads the model again each time a call asks for a different context size. Its log for the test runs shows "reloading model ... runner options changed" each time the program moved between a call with no `num_ctx` (4096 on this computer) and a call with 8192, 12288, or 16384. Each reload took about 1 second here. Section 12 explains the context window and what happens when it fills up.
 
 ## 8. Files and functions
 
 Each table lists every function in the file. "Problem N" points to the numbered list in section 9.9.
 
-### `main_chat.py`: the program (329 lines)
+### `main_chat.py`: the program (732 lines)
 
-The terminal conversation, the file mode, and the choice between search, follow-up, and comparison.
+The terminal conversation, the file mode, the tool call, the one-paper lookup, the context-window counts, and the choice between search, follow-up, and comparison.
 
 | Name | Input | Output and behavior |
 |---|---|---|
 | `MODEL` | | `"llama3.2"`, used for every `ollama.chat()` call |
-| `TOOL_SCHEMAS` | | The description of one tool, `research(question)`, given to the model |
+| `ANSWER_NUM_CTX` | | `16384`: the context window of `answer_from_memory`, in tokens |
+| `CONTEXT_ALMOST_FULL`, `CONTEXT_FULL` | | `0.8` and `0.9`: the shares of the window at which `context_warning` speaks up |
+| `context_usage(response, limit, label)` | An Ollama reply; the `num_ctx` the call was made with; a name for the call | A context usage (section 6): the tokens the model read (`prompt_eval_count`), the tokens it wrote (`eval_count`), their sum, and the limit |
+| `context_warning(usage)` | A context usage, or `None` | `(level, text)`. The level is `"full"` when the tokens used reach the limit or the tokens read reach 90% of it, `"almost"` when the tokens used reach 80%, and `""` otherwise. The text asks the user to start a new conversation. See section 12. |
+| `TOOL_SCHEMAS` | | The descriptions of the two tools given to the model: `research(question)` and `find_paper(reference)` |
+| `TOOL_PROMPT` | | The system message for the tool call: call exactly one tool, once. `find_paper` for one named paper; `research` for a question or a topic, with the user's message copied word for word, minus filler words. |
+| `FILLER_WORDS`, `FILLER_PHRASES` | | The filler words ("umm", "like") and phrases ("you know") the model may remove from the user's message |
+| `NOT_SUBJECT_WORDS` | | Words that cannot name a research subject on their own: function words, filler words, and request words ("find", "papers", "more") |
+| `NOT_TITLE_STARTS` | | Words that start a question or a request ("how", "find", "tell"). A text that starts with one is not checked as a paper title. |
+| `DOI_PATTERN`, `SMALL_TALK_PATTERN` | | The pattern of a DOI, and the pattern of a greeting, thanks, or one-word reaction (the same messages as rule 4 of `classify_intent`) |
 | `SYSTEM_PROMPT` | | A long routing prompt with examples. It is stored as the first message of every `LitScout`, but no model call sends it. |
-| `load_dependencies()` | | Imports `ollama` and the pipeline functions the first time a `LitScout` is made, so the test files can load this file without them |
-| `LitScout()` | | One conversation. It holds `messages` (the history), `tools`, `latest_report`, `research_history`, and `last_research_question`. |
-| `LitScout.research(question)` | A topic | The Report from `run(question)` |
-| `LitScout.remember_report(report)` | A Report | Stores it as the latest report and records its question as the current topic |
+| `load_dependencies()` | | Imports `ollama`, the pipeline functions, and the arXiv functions the first time a `LitScout` is made, so the test files can load this file without them |
+| `format_lookup(report, markdown=False)` | A lookup report | The reply for a one-paper lookup: "Found on arXiv:" and the title, the link, the explanation, a quote, the summary, and the key details; or the reason the paper was not found, with the closest titles. Never an overview or a comparison hint. `markdown=True` gives the web page's layout. |
+| `report_text(report)` | A Report | `format_lookup(report)` for a lookup report, `format_report(report)` for a ranked search |
+| `LitScout()` | | One conversation. It holds `messages` (the history), `tools` (tool name to function), `latest_report`, `research_history`, `last_research_question`, `last_tool_call`, and `last_context`. |
+| `LitScout.research(question)` | A question | The Report from `run(question)`. This is the function behind the `research` tool. |
+| `LitScout.find_paper(reference)` | A DOI, an arXiv link, an arXiv ID, or a title | A lookup report (section 6) with that one paper, or with no paper and the reason. See 5.8. This is the function behind the `find_paper` tool. |
+| `LitScout.remember_report(report)` | A Report | Stores it as the latest report. The current topic becomes the report's `search_question`, or its `original_question` when it has none. |
 | `LitScout._reply(content)` | Reply text | Adds it to the history and returns it |
-| `LitScout._history()` | | The last 8 user and assistant messages |
+| `LitScout._history()` | | The last 8 user and assistant messages. Tool-call records are left out. |
 | `LitScout.requested_ranks(question)` | A message | The ranks it names: "paper 2 and the fourth essay" gives `[2, 4]`. Only the first number after each word is read, so "papers 4 and 5" gives `[4]`. |
-| `LitScout.answer_from_memory(question, intent)` | A message and its kind | The reply to a follow-up or to small talk, from one `ollama.chat()` call. See 5.2. |
+| `LitScout.answer_from_memory(question, intent)` | A message and its kind | The reply to a follow-up or to small talk, from one `ollama.chat()` call. See 5.2. It records how much of its window the call used in `last_context`. The web page's Chat mode uses it too. |
 | `LitScout.compare_recommendations(question)` | A comparison request | The comparison table, or a sentence that says what to type. A model or format error gives "I couldn't generate a comparison with valid abstract references. Try again." |
-| `LitScout._finish_research(report, offer_comparison=False)` | A Report | Remembers the report and returns `format_report(report)`. In a conversation the comparison hint is added. |
+| `LitScout._finish_research(report, offer_comparison=False)` | A Report | Remembers the report and returns `report_text(report)`. The comparison hint is added in a conversation, for a ranked list of 2 or more papers, and never for a lookup. |
 | `LitScout.classify_intent(question)` | A message | `"NEW_RESEARCH"`, `"FOLLOW_UP"`, or `"GENERAL_CHAT"`. See 5.2. |
 | `LitScout.needs_research(question)` | A message | `True` when `classify_intent` says `NEW_RESEARCH`. Nothing calls it now. |
-| `LitScout.chat(question)` | One message | The reply. See 5.2. |
-| `LitScout.batch_research(question, papers, supplied)` | One request from a file | The report text. It calls `analyze_supplied` when `supplied` is given, and `run(question, papers)` when it is not. |
+| `LitScout.chat(question)` | One message | The reply. See 5.2. A message that names one paper outright skips `classify_intent`. A new search goes through `plan_tool_call` and `run_tool_call`, and the call is printed as a progress line. When a lookup finds nothing, the earlier report stays the latest one. |
+| `LitScout._subject_words(text)` | Text | Its words that can name a subject, cut to 5 letters so "errors" matches "error" |
+| `LitScout._plain_words(text)` | Text | Its words without filler words and filler phrases |
+| `LitScout._is_faithful_copy(candidate, source)` | The model's question; the user's text | `True` when the two have the same words once filler words are removed |
+| `LitScout._search_text(question)` | A message | `(text, reused)`: the text to search for, and whether it is the last topic used again. The text is `None` when the message names no subject and there is no last topic. |
+| `LitScout._model_tool_call(source)` | The text to search for | `(name, arguments)` for the model's first call to a function in `tools`, or `None` when it made no usable call or Ollama could not be reached |
+| `LitScout._named_paper(text)` | A message | The one paper it names outright, or `None`: an arXiv DOI, link, or ID; another publisher's DOI; a title in double quotes; or a title after wording such as "find the paper ..." or "paper titled ..." |
+| `LitScout._could_be_title(text)` | Text | `True` when it is not worded as a question or a request: no question mark at the end, at most 30 words, and no first word from `NOT_TITLE_STARTS` |
+| `LitScout._exact_arxiv_title(text)` | Text | The arXiv paper whose title is exactly this text, or `None`. Also `None` when arXiv cannot be reached. |
+| `LitScout.is_small_talk(question)` | A message | `True` for a greeting, thanks, or a question about LitScout itself. The web page's Chat mode sends these to the general chat. |
+| `LitScout.asks_to_search(question)` | A message | `True` for "find papers about ...", or a message with a DOI or an arXiv link or ID. The web page's Chat mode answers these with a fixed reply. |
+| `LitScout.plan_tool_call(question)` | A message | The tool call to run (section 6), or `None` when there is no topic. It asks the model, then settles on `find_paper` or `research` as section 5.2 describes. |
+| `LitScout.run_tool_call(call)` | A planned tool call | The Report from running the function once, with `search_question`, `tool_call`, and the user's words as `original_question` |
+| `LitScout.batch_research(question, papers, supplied)` | One request from a file | The report text. It calls `analyze_supplied` when `supplied` is given, and `run(question, papers)` when it is not. No tool call is made in file mode. |
 | `analyze_supplied(question, papers)` | A question and a list of paper objects | A Report with no search. See 5.7. |
-| `main()` | An optional file name on the command line | File mode or conversation mode. See 5.1. |
+| `main()` | An optional file name on the command line | File mode or conversation mode. See 5.1. In a conversation it prints the context warning after a reply when there is one. |
 
-Known problems: 1, 2, 5, 9, 10, 11, 12, 13, 19, and 21.
+Known problems: 1, 2, 5, 9, 10, 11, 12, 13, and 21.
 
-### `web_app.py`: the web page (242 lines)
+### `web_app.py`: the web page (312 lines)
 
 Streamlit runs this file from the top after every click or message.
 
 | Name | Input | Output and behavior |
 |---|---|---|
+| `CHAT_NUM_CTX` | | `4096`: the context window of the general chat, in tokens. It is set in every call, so the limit shown in the sidebar is the limit the model really has. |
 | `CHAT_SYSTEM_PROMPT` | | The system message for general chat: be friendly and brief, do not mention internal labels, do not claim to have searched |
 | `CHAT_SEARCH_HINT` | | `(If you want to search for ArXiv Articles, then type "Search Article")`, added to every general-chat reply |
+| `SEARCH_GUIDE` | | The fixed reply when a chat message asks for a search: "I can search arXiv for that. Type **Search Article** first. Then send your question, or one paper's title, link, or DOI." |
 | `WELCOME` | | The first message of a new conversation |
-| `_initialize_state()` | | Fills `st.session_state` on first run: `agent` (a `LitScout`), `transcript`, `reports`, `mode`, `pending_question`, `pending_render`, `research_enabled`, `general_messages` |
+| `_initialize_state()` | | Fills `st.session_state` on first run: `agent` (a `LitScout`), `transcript`, `reports`, `mode`, `pending_question`, `pending_render`, `research_enabled`, `general_messages`, `context_usage` |
 | `_load_supplied_papers(upload)` | The uploaded file | The list of papers. Raises `ValueError` with a plain message for a file that is not JSON, an empty list, or a paper with no text, no link, or no title. |
-| `_general_chat(question)` | A chat message | The model's reply plus the search hint, from one `ollama.chat()` call on `general_messages`. Keeps the system message and the last 12 messages. |
-| `_run_search(question, upload)` | The research question; the upload or `None` | The chat reply after a search. See 5.4. Adds the report to `reports`, tells the agent to remember it, and sets the mode to `chat`. |
-| `_handle_input(question, upload)` | One message | The reply, chosen by the current mode. See 5.4. |
-| Script body | | Sidebar (new conversation, check box, upload). Left column: the chat so far. Right column, "Research library": for each report, newest first, the overview, then each ranked paper in a box that opens, with its link, "Why read it", key details, summary, quote, explanation, and abstract; a "Download report" button that saves `format_report(report)` as a text file; and the report's warnings. Bottom: the chat box and the three-pass handling of a new message. |
+| `_general_chat(question)` | A chat message | The model's reply plus the search hint, from one `ollama.chat()` call on `general_messages` with `num_ctx` set to `CHAT_NUM_CTX`. Keeps the system message and the last 12 messages. Stores the call's context usage in `st.session_state.context_usage`. |
+| `_run_search(question, upload)` | The message sent in Search mode; the upload or `None` | The chat reply. See 5.4. With no upload it plans the tool call, shows it in a status box while it runs, and starts the reply with the "Tool call:" line. For `find_paper` the reply is the one paper, with no overview and no comparison hint. For `research` it is the answer from the papers, then the overview and the hint when 2 or more papers were ranked. |
+| `_handle_input(question, upload)` | One message | The reply, chosen by the current mode. See 5.4. In Chat mode: a comparison, the fixed search guide, an answer from the papers found, or the general chat. |
+| Script body | | Sidebar: new conversation (which also clears the context reading), check box, upload, and the "Context window" bar. Left column: the chat so far, then the context warning when there is one. Right column, "Research library": for each report, newest first, a caption with the tool call, the overview, then each ranked paper in a box that opens, with its link, "Why read it", key details, summary, quote, explanation, and abstract; a "Download report" button that saves `report_text(report)` as a text file; and the report's warnings. Bottom: the chat box and the handling of a new message in several passes. |
 
-Known problems: 5, 7, 8, 20, and 21.
+Known problems: 5, 8, 20, and 21.
 
 ### `research_pipeline.py`: one search (550 lines)
 
@@ -514,11 +602,11 @@ No model. It uses only Python's own `urllib` and `xml.etree.ElementTree`.
 | `search_arxiv(query, max_results=10, start=0)` | Keywords. Words separated by spaces must all appear. `OR` in capital letters separates alternative sets of words. | A list of Papers, best match first |
 | `simplify(text)` | Text | Lowercase letters and digits only, for comparing: `"$A_4$"` and `"A4"` become alike |
 | `title_match(title_a, title_b)` | Two titles | A number from 0 (nothing in common) to 1 (the same) |
-| `title_search(words, max_results)` | Words | Papers whose title has every word. It stops with an error today (problem 4). |
+| `title_search(words, max_results)` | Words | Papers whose title has every word. (It stopped with an error until it was fixed on December 11; see problem 4.) |
 | `search_by_title(title, max_results=5)` | A title, or most of it | A list of Papers, closest title first |
 | `find_papers(queries, exclude_ids, max_per_query=5, max_total=5, *, page_offsets=None)` | Queries; IDs already held | Papers with no repeats and `source` set to `"search"`: the first result of each query, then the second of each, and so on. It stops searching after two connection failures in a row, and raises `ConnectionError` only if every query failed. With `page_offsets`, it remembers which page of each query to ask for next and records each paper's `search_query`. |
 
-Known problems: 4 and 21.
+Known problems: 21.
 
 ### `llm/verifier.py`: is a recommended paper real? (103 lines)
 
@@ -531,7 +619,7 @@ No model, so it cannot make up a paper.
 
 Running the file on its own (`python3 llm/verifier.py`) checks the 17 entries in `data/verifier_test.json`.
 
-Known problems: 4, 21, and 22.
+Known problems: 21 and 22.
 
 ### `llm/clarifier.py`: clean up the question (105 lines)
 
@@ -648,19 +736,33 @@ Known problems: 18.
 |---|---|
 | `test_paper_comparison.py` | 10 tests of comparison, with the model replaced by fixed answers. `four_row_reuse(markdown)` finds a paper that cites one sentence in all four rows. |
 | `test_topic_explainer.py` | 14 tests: 11 of the overview and 3 of how the pipeline adds it to the report, with the model replaced by fixed answers |
+| `test_tool_call.py` | 24 tests, with the model, the search, and arXiv replaced by fixed answers. Tool call: the model's question is used only when it is a faithful copy, one search runs even when the model makes no call or Ollama fails, a call to an unknown function is not run, and the report and history record the call. One-paper lookup: a DOI, a link, or an exact title is looked up and not searched, the reply has no overview and no comparison hint, a question is never checked as a title, and a lookup that finds nothing keeps the earlier papers. Web chat: what counts as small talk and as a request to search. |
+| `test_context_window.py` | 7 tests of `context_usage`, `context_warning`, and the count that `answer_from_memory` records |
 | `score.py` | From Phase 1. It scores `screener`, `details`, `summarizer`, `search`, or `explainer` on the papers in `data/`: `python3 score.py screener`. The file says "Do not change this file." |
 | `data/cases.json` | 10 real arXiv papers about driving in bad weather, 5 that fit and 5 that do not, with the question and criteria `score.py` uses |
 | `data/my_cases/*.json` | 30 more papers for each of the five tools |
 | `data/verifier_test.json` | 17 recommended-paper entries for `python3 llm/verifier.py` |
 | `test2.json` | 10 sample requests: 5 with no recommended papers, 5 with two each |
 | `TEST3.json` | 3 sample requests; the first has one paper that does not fit and one broken DOI |
-| `requirements.txt` | `ollama>=0.6` |
+| `requirements.txt` | `ollama>=0.6` and `streamlit>=1.27` |
 
-Run both test files with `python3 -m unittest -v test_paper_comparison test_topic_explainer`. All 24 tests pass. No test covers `classify_intent`, `answer_from_memory`, `analyze_supplied`, or the web page.
+Run all four test files with `python3 -m unittest -v test_paper_comparison test_topic_explainer test_tool_call test_context_window`. All 55 tests pass. No test covers `classify_intent`, the wording of `answer_from_memory`'s replies, `analyze_supplied`, or the web page.
 
 ## 9. Phase 3 rubric analysis
 
 The Phase 3 rubric has six rows and 10 points. This section sets each feature, and then each row, against what the code did when it was run. Quoted text is the rubric's or the assignment's own wording.
+
+**Update, later on December 11, 2026.** The measurements in this section were made at commit `10c3b3b`. Since then:
+
+- **Problem 16 is fixed.** Commit `a253d98` added `streamlit>=1.27` to `requirements.txt`.
+- **Problem 4 is fixed.** `title_search` in `llm/arxiv_api.py` no longer stops with an error, so a paper can be found by its title. `python3 llm/verifier.py` now gets all 17 entries right.
+- **Problem 7 is fixed.** In the web page's Chat mode, a question asked after a search is answered from the papers found (section 5.4).
+- **Problem 8 is smaller.** In Chat mode, "find me papers about ..." and a message with a DOI or an arXiv link now get a fixed reply that tells the user to type "Search Article". Other chat messages before the first search still go to the general chat.
+- **A title, a link, or a DOI now gets that one paper**, with no overview and no offer to compare (section 5.8).
+- **Problem 19 is fixed.** The tool call is now real: the model calls `research` or `find_paper`, LitScout checks the call, runs it once, and shows it in the terminal and on the web page (sections 5.2 and 5.4).
+- **Problem 11 is half fixed.** "Great, find me five more papers." and "can you find more papers on this?" now search the last topic again and no longer search for the sentence itself. A repeat search still returns the same papers.
+- **The web page shows the context window** and warns when it fills up (section 12).
+- Everything else in this section is unchanged. Section 10 lists what was run for these changes.
 
 | Rubric row | Points | "Full points when" |
 |---|---|---|
@@ -739,7 +841,7 @@ The assignment says: "the project must use ollama.chat() wherever the user inter
 |---|---|---|
 | Terminal: deciding what kind of message it is | Text rules first; `ollama.chat()` when no rule matches | Met |
 | Terminal: answering a follow-up, and small talk | `ollama.chat()` | Met |
-| Terminal: starting a search | `ollama.chat()` with the `research` tool, then the search | Met. The tool call's answer is not used (problem 19). |
+| Terminal and web page: starting a search | `ollama.chat()` with the `research` tool; LitScout checks the call and runs it | Met |
 | Terminal and web page: comparison | `ollama.chat()` | Met |
 | Web page: general chat | `ollama.chat()` | Met |
 | Web page: the reply after a search | `ollama.chat()`, through `answer_from_memory` | Met |
@@ -808,7 +910,8 @@ Beyond Phase 2, the code now has:
 - An overview across the papers whose every claim is checked against the sentences it cites.
 - A web page with a library of the papers found and a report to download.
 - Ranking of papers the user supplies.
-- A tool call (`research`) in the terminal conversation, though its answer is not used.
+- A tool call (`research`) at the start of every search in the terminal conversation and the web page. The model calls the function; LitScout checks the call, runs it, and shows it.
+- A display of the model's context window, with a warning before the conversation is cut off.
 
 This row is met.
 
@@ -820,8 +923,8 @@ This row is met.
 | "The README must be self-contained" | The first half is. The second half is course text carried over from the Phase 2 README: "Project goals and evaluation", "Team repository workflow", and "Rubric" (the 28-point Phase 2 rubric). The setup steps speak to "the professor". |
 | "Do not include a section describing what was added in Phase 3." | Met. There is no such section. |
 | "Place a clickable thumbnail near the top of the README that links to the demo video." | Missing. |
-| Commands that work as written | Four do not. (1) `python -m pip install -r requirements.txt` does not install Streamlit, so the next step, `python -m streamlit run web_app.py`, fails on a fresh install (problem 16). (2) `python main.py data/my_cases/example.json` names a file that does not exist; the run ends with "No such file or directory". (3) The README says the evaluator runs `main.py`. That is the Phase 2 program: no conversation, no overview, no `ollama.chat()`. (4) The commands use `python` and `py`. On a Mac with Python from python.org there is no `python` command, only `python3`; that is the case on the test computer. |
-| Statements that match the code | Two do not. "After a search, results remain available in the conversation for follow-up questions": in the web page they are not (problem 7). `analyze_supplied` is said to screen papers: it grades them but does not screen them. |
+| Commands that work as written | Three do not. (1) Fixed: `requirements.txt` now lists Streamlit (commit `a253d98`). (2) `python main.py data/my_cases/example.json` names a file that does not exist; the run ends with "No such file or directory". (3) The README says the evaluator runs `main.py`. That is the Phase 2 program: no conversation, no overview, no `ollama.chat()`. (4) The commands use `python` and `py`. On a Mac with Python from python.org there is no `python` command, only `python3`; that is the case on the test computer. |
+| Statements that match the code | One does not. `analyze_supplied` is said to screen papers: it grades them but does not screen them. ("After a search, results remain available in the conversation for follow-up questions" was not true of the web page at commit `10c3b3b`. It is true since problem 7 was fixed.) |
 
 The README also has a "Function guide" that lists every function. That is allowed in a README. The limit on code walk-throughs applies to the video.
 
@@ -839,7 +942,7 @@ What the measurements mean for the recording:
 
 - **A search takes 1.5 to 6 minutes** (section 9.3). Two live searches would fill the video. Start a search, then cut or speed up the wait.
 - **The core Phase 2 feature "check recommended papers" can only be shown in file mode** (problem 5). The web page and the terminal conversation have no place to enter a DOI.
-- **Show the features that work every time.** Comparison (`compare 1, 3`) and the overview are safe. A follow-up that names one paper is safe in the terminal ("explain paper 2 in plain words"). Open questions, small talk in the terminal, and any follow-up question in the web page are not (section 9.5).
+- **Show the features that work every time.** Comparison (`compare 1, 3`) and the overview are safe. A follow-up that names one paper is safe ("explain paper 2 in plain words"), in the terminal and, since problem 7 was fixed, in the web page. A lookup of one paper by title, link, or DOI is quick to show: about 15 seconds. Open questions and small talk in the terminal are not safe (section 9.5).
 - **In the terminal, start with a greeting or with "find papers about ..."** until problem 2 is fixed. A spoken-style question typed first is usually not searched.
 
 ### 9.9 Known problems
@@ -874,13 +977,15 @@ The numbers are this file's own. They are in order of how directly each problem 
 - **Where:** `title_search` in `llm/arxiv_api.py`, line 506; `check_citation` in `llm/verifier.py`.
 - **Seen:** `python3 llm/verifier.py`: the 3 entries with only a title all gave "The paper could not be checked. name 'start' is not defined". The other 14 entries were right.
 - **Why:** `title_search` passes `start=start`, but it has no `start`. `check_citation` catches every error and reports `unchecked`, so the mistake looks like a network problem.
-- **Fix:** remove `start=start` from the last line of `title_search`. Tried in memory at commit `995cb20` (the file has not changed since): the real title then gave `real`, and a made-up title gave `broken`. Also catch only `ConnectionError` and `ValueError` in `check_citation`, so the next mistake of this kind is seen.
+- **Fixed, later on December 11:** `start=start` was removed from the last line of `title_search`. `{"title": "Attention Is All You Need"}` now gives `real` with the DOI `10.48550/arXiv.1706.03762`. The one-paper lookup (section 5.8) depends on this.
+- **Still to do (not tried):** catch only `ConnectionError` and `ValueError` in `check_citation`, so the next mistake of this kind is seen (problem 22).
 
 **5. Recommended papers can be checked only through a request file.**
 
-- **Where:** `chat` in `main_chat.py`; `_run_search` in `web_app.py`. Both call `run(question)` with no papers.
+- **Where:** `chat` in `main_chat.py`; `_run_search` in `web_app.py`. Both start the search with the question only, and pass no papers.
 - **Seen:** by reading the code. Neither the terminal conversation nor the web page has a place to enter a DOI.
 - **Fix (not tried):** add a text box for DOIs to the web sidebar and pass its lines to `run(question, entries)`. Or say plainly in the README that citation checks need a request file, and show the command.
+- **Changed later on December 11:** a DOI, a link, or a title sent in a conversation is now looked up on arXiv (section 5.8), so the user learns whether the paper exists. It is still not checked against a research question, and it does not join a ranking.
 
 **6. Some questions take 5 to 6 minutes, and one ended with 2 papers.**
 
@@ -896,14 +1001,16 @@ The numbers are this file's own. They are in order of how directly each problem 
 - **Where:** `_handle_input` and `_general_chat` in `web_app.py`.
 - **Seen:** after a search, 3 of 3 follow-up questions failed: "I don't have any information about a specific paper. This conversation just started".
 - **Why:** in Chat mode every message that is not a comparison goes to `_general_chat`, which sends only its own short history. The papers are held by `agent.latest_report`.
-- **Fix (not tried):** in Chat mode, when `agent.latest_report` exists, send a question about the papers to `agent.answer_from_memory(question, "FOLLOW_UP")`.
+- **Fixed, later on December 11:** in Chat mode, once a search has found papers, every message that is not small talk, a comparison, or a request to search goes to `agent.answer_from_memory(question, "FOLLOW_UP")`. Seen in a live session after the fix: "explain paper 2 in plain words" explained paper 2 under "Essay 2:" and its title, and "what is the title of paper 1?" gave the title. Before the fix both got "I don't have any information".
+- **What the fix does not change:** the quality of answers to open questions (problem 12). "which of these papers uses radar?" named paper 2 and left out paper 1, which is a radar dataset.
 
 **8. The web chat can list papers that did not come from arXiv.**
 
 - **Where:** `_general_chat` in `web_app.py`.
 - **Seen:** "find me papers about coral reef bleaching" in Chat mode got three papers with authors, years, and journal names. No search ran, and nothing checked that the papers exist.
 - **Why:** only the exact words `Search Article` start a search. Everything else is answered by the model, and its system prompt does not forbid naming papers.
-- **Fix (not tried):** in Chat mode, when a message asks to find papers, run the search with that message, or reply only "Type Search Article to search arXiv." Add to `CHAT_SYSTEM_PROMPT` that the chat must never name a paper, author, or title that was not given to it.
+- **Partly fixed, later on December 11:** in Chat mode, a message that asks to find papers ("find me papers about ..."), or that has a DOI or an arXiv link, now gets the fixed reply `SEARCH_GUIDE`, and the model is not asked. Seen after the fix: the same message got "I can search arXiv for that. Type **Search Article** first."
+- **Still to do (not tried):** a request worded another way, sent before the first search, still reaches the general chat. Add to `CHAT_SYSTEM_PROMPT` that the chat must never name a paper, author, or title that was not given to it.
 
 **9. Small talk in the terminal gets the wrong kind of reply.**
 
@@ -923,7 +1030,8 @@ The numbers are this file's own. They are in order of how directly each problem 
 
 - **Where:** `chat` in `main_chat.py`.
 - **Seen:** "Great, find me five more papers." and "can you find more papers on this?" were searched as if the sentence were the topic. "find me some papers" repeated the last search and returned the same five papers.
-- **Fix (not tried):** treat any request for more papers as the last topic, and pass the IDs already shown to `run` so they are left out.
+- **Half fixed, later on December 11:** a message that names no subject now searches the last topic again (`_search_text` in `main_chat.py`). The first two messages above were checked: each now plans `research(question="How do quantum computers deal with errors?")` after a search on that question.
+- **Still to do (not tried):** pass the IDs already shown to `run` so a repeat search leaves them out. Today it returns the same papers.
 
 **12. Follow-up answers are reliable only for one named paper.**
 
@@ -954,8 +1062,8 @@ The numbers are this file's own. They are in order of how directly each problem 
 
 **16. `requirements.txt` does not list Streamlit.**
 
-- **Seen:** the file has one line, `ollama>=0.6`. The README's install step is `pip install -r requirements.txt`, and its next step starts Streamlit.
-- **Fix:** add a second line, `streamlit`.
+- **Seen:** the file had one line, `ollama>=0.6`. The README's install step is `pip install -r requirements.txt`, and its next step starts Streamlit.
+- **Fixed** in commit `a253d98`: the file now also lists `streamlit>=1.27`.
 
 **17. The README does not yet do what the assignment asks.**
 
@@ -974,7 +1082,7 @@ The numbers are this file's own. They are in order of how directly each problem 
 
 - **Where:** `chat` in `main_chat.py`.
 - **Seen:** in 10 of 10 new searches the model called the tool. For "Thanks! Now find me papers about wildfire spread prediction." it passed "wildfire spread prediction", but the program searched for the whole sentence.
-- **Fix (a team decision):** use the question the model passes when the message names a topic, or remove the call and `TOOL_SCHEMAS`.
+- **Fixed, later on December 11:** `plan_tool_call` and `run_tool_call` in `main_chat.py` (section 5.2). The function the model names is looked up in `self.tools` and run with the model's question when that question is a faithful copy of the user's words. The call is shown to the user. The report is not sent back to the model, for the reason given in section 5.2.
 
 **20. The web page drops a question typed before a mode is chosen, and its reply after a search names one paper.**
 
@@ -984,7 +1092,7 @@ The numbers are this file's own. They are in order of how directly each problem 
 
 **21. Leftover code and notes that no longer match.**
 
-- Never used: `SYSTEM_PROMPT` (no call sends it), `needs_research`, `self.tools` beyond the one lookup, and `research_history` in `main_chat.py`; `_read_user_papers`, `_run_and_print`, and the import `argparse` in `research_pipeline.py` (and `inspect`, once `_call_verifier` is one line); `rank_papers` and `grade_multiple_aspects` in `llm/rank.py`.
+- Never used: `SYSTEM_PROMPT` (no call sends it), `needs_research`, and `research_history` in `main_chat.py`; `_read_user_papers`, `_run_and_print`, and the import `argparse` in `research_pipeline.py` (and `inspect`, once `_call_verifier` is one line); `rank_papers` and `grade_multiple_aspects` in `llm/rank.py`.
 - `_call_verifier` tries four function names and guesses the arguments. It can be `check_citation(entry)`.
 - `llm/arxiv_api.py` says "Test it: python3 llm/arxiv_api.py", but the file has no test block, and that command prints nothing. Its notes say 2000 papers per request (the code uses 30), and its timeout message says 30 seconds (the code waits 15).
 - `explain_problem` in `llm/arxiv_api.py` and the top of `llm/verifier.py` point to PLAN.md, which has been removed. Section 11 of this file now holds the Mac setup steps.
@@ -1022,6 +1130,31 @@ The numbers are this file's own. They are in order of how directly each problem 
 | Citation checker | `python3 llm/verifier.py` | 14 of 17 right (problem 4) |
 | Screener score | `python3 score.py screener` | 29 of 40 |
 | Scoring script, one paper per tool | `python3 score.py <tool> 1` for `details`, `summarizer`, `search`, and `explainer` | 4 of 4 passed |
+
+**Ran later on December 11, for the tool call and the context window.**
+
+| What | How | Result |
+|---|---|---|
+| The model's tool calls | `plan_tool_call` with the real model on 24 messages: the 12 sample questions and 12 others | The model called the tool 23 times. 15 of its questions were faithful copies and were searched. For the other 9 messages the user's own words were searched. |
+| Shortened questions | `clarify_question` on 10 pairs: a question as the model shortened it, and the user's own words | For 4 of the 10, the shortened form changed the meaning or failed, and the user's own words gave a sound question ("prevent heart attack", "least action", "wildfire spread prediction", "Hamiltonian mechanics") |
+| A closing reply from the model | The tool's result sent back to the model, 8 tries, then 16 more with the reply cut at the first line break | 8 of 8 contained made-up paper records. With the cut, 3 of 16 were a usable sentence, and 3 gave a wrong number of papers. |
+| Unit tests | `python3 -m unittest -v test_paper_comparison test_topic_explainer test_tool_call test_context_window` | 43 of 43 passed |
+| Terminal conversation, live | `python3 main_chat.py` with `hi`, the README's question, and `compare 1, 2` | The line `[LitScout] Tool call: research(question="how do self-driving cars see the road when it snows")` was printed, 5 papers were ranked, "You asked:" showed the user's own words, and the comparison gave a table |
+| Web page, live | Streamlit's test tool on the real `web_app.py`: Search, the README's question, a greeting, and two long pasted texts | The reply began with the "Tool call:" line, the library showed it as a caption, and the sidebar read "6,259 of 16,384 tokens (38%)". After the second pasted text it read "4,064 of 4,096 tokens (99%)" and the "full" message appeared. |
+| Web page, with a fake model | The same test tool, with fixed replies and token counts | The warning appeared at 83% of the window, the "full" message at 97%, and "New conversation" cleared both |
+| Ollama at the limit | Six tests with a code word in the first message (section 12.4) | Section 12.4 |
+| Token counts | One call of each kind, with the counts Ollama returned (section 12.5) | Section 12.5 |
+
+**Ran later on December 11, for the one-paper lookup and the web chat.**
+
+| What | How | Result |
+|---|---|---|
+| Which tool the model picks | The model offered `research` and `find_paper`, on 24 messages: 12 that name one paper and 12 questions or topics | 22 of 24 as expected. It called `research` for a title typed in lowercase letters and for one title that reads like a topic. It never called `find_paper` for a question or a topic. |
+| Which tool runs | `plan_tool_call` with the real model and arXiv, on 15 messages | 15 of 15: `find_paper` for titles, links, and DOIs, including the lowercase title; `research` for questions and topics |
+| Lookups in the terminal, live | `find the paper Attention is All You Need`, a follow-up, `compare 1, 2`, a DOI that does not exist, a DOI of another publisher, a title that is not on arXiv | The paper came back in 13 seconds with no overview and no comparison hint. The follow-up explained it, and `compare 1, 2` replied that two papers are needed. The last three gave the messages in section 5.8, and the earlier paper stayed available. |
+| Web page, live | Streamlit's test tool on the real `web_app.py`: Search, "Attention is All You Need", four chat messages, a DOI that does not exist, then a question about self-driving cars in snow and four chat messages | The title gave the one paper in 14 seconds. The question gave 5 ranked papers, the overview, and the comparison hint. In chat, "explain paper 2 in plain words" and "what is the title of paper 1?" were answered from the papers, "thanks!" and "who are you?" went to the general chat, and "find me papers about coral reef bleaching" got the fixed reply. |
+| Citation checker | `python3 llm/verifier.py` | 17 of 17 right (it was 14 of 17) |
+| Unit tests | The four test files | 55 of 55 passed |
 
 **Not run.** The web page in a real browser. `main_adjust.py`. The full `score.py` sets for the four tools other than the screener. All 10 requests of `test2.json` in file mode (two of its questions were used). The README's install steps on a clean computer.
 
@@ -1063,3 +1196,118 @@ If step 3 fails:
 | `nodename nor servname provided` or `Network is unreachable` | No internet connection | Reconnect, or switch networks |
 | `timed out` or `HTTP Error 503` | arXiv is slow or busy | Wait a minute and try again |
 | `too many requests` or `HTTP Error 429` | arXiv counts requests per network address and is turning this one away | Wait a few minutes before running again; each run while blocked keeps the block going. If it happens every time, the network may be shared with many people (university Wi-Fi, a VPN, iCloud Private Relay). Turn off the VPN or Private Relay, or try another network, such as a phone hotspot. |
+
+## 12. Context window
+
+This section explains what a context window is, how to see how full it is, what Ollama does when it is full, and what LitScout does about it. The facts come from Ollama's documentation (linked at the end) and from tests on the test computer on December 11, 2026.
+
+### 12.1 What it is
+
+A model reads and writes text as tokens. A token is a word or a piece of a word. In the test runs, 216 words of an abstract were 264 tokens, and a full LitScout report of 1,715 words was about 2,400 tokens.
+
+The context window is the most tokens the model can hold in one call. It has to fit everything the model is sent (the system message, earlier messages, the papers, the new question) and everything it writes back. Ollama calls its size `num_ctx`.
+
+### 12.2 The numbers for llama3.2
+
+| What | Value | Where it comes from |
+|---|---|---|
+| The most llama3.2 can use | 131,072 tokens | `ollama show llama3.2` prints "context length 131072" |
+| What Ollama gives a call that sets no `num_ctx` | "4k" with less than 24 GiB of video memory, "32k" with 24 to 48 GiB, "256k" with 48 GiB or more | Ollama's "Context length" page. Its FAQ says 4096. On the test computer `ollama ps` shows 4096. |
+| What LitScout asks for | 4,096 for the general chat in the web page; 8,192 for the overview; 12,288 for a comparison; 16,384 for an answer from the papers; no setting, so Ollama's default, for the search steps and the tool call | The `num_ctx` in each call (section 7) |
+
+Two costs come with a bigger window:
+
+- **Memory.** Ollama's documentation says: "Setting a larger context length will increase the amount of memory required to run a model."
+- **Reloads.** Ollama loads the model again each time a call asks for a different window size. That took about 1 second each time on the test computer.
+
+Ways to change the window, from the documentation:
+
+- `num_ctx` in the `options` of a call. This is what LitScout does.
+- The `OLLAMA_CONTEXT_LENGTH` environment variable when the Ollama server starts.
+- `/set parameter num_ctx 8192` inside `ollama run`.
+- The context-length slider in the Ollama app's settings.
+
+### 12.3 How to see it
+
+| What you want to know | How |
+|---|---|
+| The most the model can use | `ollama show llama3.2`. In Python: `ollama.show("llama3.2").modelinfo["llama.context_length"]` |
+| The window of the model that is loaded right now | `ollama ps`, in the CONTEXT column. In Python: `ollama.ps().models[0].context_length` |
+| How many tokens one call used | Two numbers that come back with every reply: `prompt_eval_count`, the tokens the model read, and `eval_count`, the tokens it wrote. Their sum is what the call used of its window. |
+
+LitScout uses the third way. `context_usage(response, limit, label)` in `main_chat.py` reads the two counts from a reply and pairs them with the `num_ctx` the call was made with.
+
+### 12.4 What Ollama does when the window is full
+
+The Ollama pages read for this review do not say. These results were measured on the test computer (Ollama 0.40.19). Each test put a code word in the first message and asked for it in the last.
+
+| Test | Result |
+|---|---|
+| A conversation that fits: 612 tokens in a window of 2,048 | The model gave the code word. |
+| A conversation about twice the size of the window | No error, and the reply looked normal (`done_reason` was "stop"). Ollama reported 1,940 tokens read: it had cut the oldest messages to make the rest fit. The model could no longer give the code word. |
+| The same, with a system message | The system message was kept. The oldest of the other messages were cut. |
+| One message longer than the window: about 1,400 tokens in a window of 1,024 | Ollama's log said "truncating input prompt limit=514 prompt=1419". Only 514 tokens were read, and the start of the message was lost. |
+| A reply that grows past the window of 1,024 | The reply kept going, to 1,323 tokens. Ollama's log said "context shift" with "n_discard = 509": it dropped the older half of the text and kept writing. |
+| The same prompt sent twice | The same count both times. |
+
+So Ollama does not tell the program that it cut anything. There is no error, and the reply looks like any other. The signs are the token counts and a warning line in Ollama's own log file.
+
+### 12.5 How much of the window LitScout's calls use
+
+Measured on one search (five papers on quantum error correction, the longest abstract 224 words) and one web session.
+
+| Call | Tokens read | Tokens written | Window | Share used |
+|---|---|---|---|---|
+| The tool call for a new search | 295 | 26 | 4,096 | 8% |
+| `classify_intent`, when the model is asked | 195 | 4 | 4,096 | 5% |
+| `clarify_question` | 764 | 82 | 4,096 | 21% |
+| `build_queries` | 409 | 28 | 4,096 | 11% |
+| `screen` | 907 | 61 | 4,096 | 24% |
+| `grade_papers` | 562 | 43 | 4,096 | 15% |
+| `extract` | 1,386 | 135 | 4,096 | 37% |
+| `summarize` | 1,795 | 101 | 4,096 | 46% |
+| `explain` | 433 | 44 | 4,096 | 12% |
+| `explain_topic`, the claims for 5 papers | 2,490 | 236 | 8,192 | 33% |
+| `compare_papers`, 3 papers | 2,324 | 375 | 12,288 | 22% |
+| `answer_from_memory`, one named paper | 1,268 | 200 | 16,384 | 9% |
+| `answer_from_memory`, a question about all 5 papers, no earlier messages | 5,402 | 456 | 16,384 | 36% |
+| The reply after a search in the web page | 6,089 | 170 | 16,384 | 38% |
+| The first general-chat message in the web page | 100 | 58 | 4,096 | 4% |
+
+What this shows:
+
+- **The search steps have room for an arXiv abstract.** The fullest is `summarize`, because its prompt carries four long examples.
+- **The call that can fill up is `answer_from_memory` when no paper is named.** The five papers alone are about 5,200 tokens. Then up to 7 earlier messages are added, and a full report in the history is about 2,400 tokens. After several searches and comparisons in one terminal conversation, the 16,384 tokens can run out.
+- **The general chat fills up with long messages.** In the live web session, two pasted texts of about 1,900 tokens each took the chat to 4,064 of 4,096 tokens.
+- **Supplied papers are not limited to an abstract.** From the counts above, `summarize` has room for about 2,000 words of paper text. A longer supplied text would be cut by Ollama, as in the fourth test of 12.4. This was not tried.
+
+### 12.6 What LitScout does about it
+
+1. **It sets the window for each kind of call.** Calls that carry papers get more: 8,192, 12,288, or 16,384 tokens. The general chat in the web page is set to 4,096 in every call, so the limit shown to the user is the limit the model really has.
+2. **It keeps prompts small.** The general chat sends the system message and the last 12 messages. `answer_from_memory` sends at most 7 earlier messages, and only the named papers when the user names a rank. Most search steps, and the tool call, cap the length of the reply.
+3. **It counts.** After every general-chat reply and every answer from the papers, `context_usage` records the tokens read, the tokens written, and the limit.
+4. **It shows the count in the web page.** The sidebar has a "Context window" bar, for example "660 of 4,096 tokens (16%)", with a line that says which call it was and how many tokens were read and written. Before the first reply it says how many tokens the general chat can hold.
+5. **It warns before the conversation is cut off.** `context_warning` gives two levels.
+   - **Almost full**, when a call used 80% or more of its window: "The context window is almost full. When it is full, the oldest messages are cut off and LitScout forgets them. Please start a new conversation soon."
+   - **Full**, when the tokens used reach the limit, or the tokens read reach 90% of it: "The context window is full. The oldest messages are being cut off, so LitScout no longer sees the start of this conversation. Please start a new conversation." The 90% comes from the second test in 12.4: after Ollama cut old messages, the tokens read were still 95% of the window.
+   - The web page shows the warning under the chat and adds "Click **New conversation** in the sidebar." The terminal prints it after the reply and adds "Type reset to start one."
+6. **A new conversation clears everything.** The "New conversation" button (web page) and `reset` (terminal) start a new `LitScout`, with an empty history and no reading.
+
+Seen in the live web session: after a search the bar read "6,259 of 16,384 tokens (38%)". After one pasted text it read "2,127 of 4,096 tokens (52%)" with no warning. After a second it read "4,064 of 4,096 tokens (99%)", and the page showed the "full" message.
+
+### 12.7 What this does not do
+
+- **The bar shows the last call only**, either a general-chat reply or an answer from the papers. Comparisons and search steps are not shown.
+- **"Full" is worked out from the counts.** If Ollama cuts one very large old message, the tokens read can fall well below 90% of the window, and the page would show "almost full" or nothing. This was not tried.
+- **The general chat forgets by message count too.** It keeps the last 12 messages, so a thirteenth pushes the oldest out even when the window has room.
+- **Nothing shortens or sums up old messages.** A new conversation is the only remedy offered.
+- **The general chat has no cap on the length of a reply.**
+- **Ways to handle the limit that are not used:** ask for a bigger window (llama3.2 allows up to 131,072 tokens, at a cost in memory), cut old messages by token count and not by message count, or replace old messages with a short summary.
+
+Sources:
+
+- [Context length - Ollama documentation](https://docs.ollama.com/context-length)
+- [FAQ - Ollama documentation](https://docs.ollama.com/faq)
+- [Usage - Ollama API documentation](https://docs.ollama.com/api/usage)
+- [List running models - Ollama API documentation](https://docs.ollama.com/api/ps)
+- [Chat - Ollama API documentation](https://docs.ollama.com/api/chat)
