@@ -1,0 +1,1065 @@
+# LitScout architecture
+
+This file describes how LitScout is built today: what each feature does, how a request moves through the program, what every file and function is for, and how the current code measures up against the Phase 3 rubric.
+
+- **Code described:** branch `phase3-paper-comparison`, commit `10c3b3b` ("Update README documentation").
+- **Checked on:** December 11, 2026, by reading every file and by running the program with `llama3.2`. Section 10 lists exactly what was run.
+- **Words used here:** "the model" means `llama3.2` running in Ollama. "Terminal" means the command line. "Was seen" means it happened in a run on that day.
+
+Contents:
+
+1. [LitScout in one paragraph](#1-litscout-in-one-paragraph)
+2. [System flowchart](#2-system-flowchart)
+3. [File structure](#3-file-structure)
+4. [Features](#4-features)
+5. [How the program flows](#5-how-the-program-flows)
+6. [Shared data](#6-shared-data)
+7. [Where the model is called](#7-where-the-model-is-called)
+8. [Files and functions](#8-files-and-functions)
+9. [Phase 3 rubric analysis](#9-phase-3-rubric-analysis), with the list of known problems in 9.9
+10. [How this review was done](#10-how-this-review-was-done)
+11. [Mac setup for arXiv](#11-mac-setup-for-arxiv)
+
+## 1. LitScout in one paragraph
+
+LitScout helps a researcher start a literature review. The researcher asks a question in everyday words. LitScout cleans up the question, searches arXiv, reads each abstract it finds, keeps the papers that fit, ranks them, and shows the best five, each with a link and a reason to read it. It also checks papers the researcher was told about: is each one real, and does it fit the question? After a search, the researcher can keep talking: ask about one of the papers, or compare two or three of them side by side. Every title, abstract, and link comes from arXiv. Every quote is copied from an abstract by the code, not typed by the model. The model is `llama3.2`, and it runs on the user's own computer through Ollama.
+
+## 2. System flowchart
+
+The chart shows the three ways to start LitScout, the parts they share, and the two outside services. Solid arrows are calls inside the program. Dotted arrows leave the program.
+
+```mermaid
+flowchart TD
+    U(["Researcher"])
+
+    subgraph E["Ways to start LitScout"]
+        W["web_app.py<br/>web page (Streamlit)"]
+        T["main_chat.py<br/>terminal conversation"]
+        F["main_chat.py requests.json<br/>file mode"]
+    end
+    U --> W
+    U --> T
+    U --> F
+
+    subgraph A["Conversation layer: main_chat.py"]
+        R{"LitScout.chat()<br/>What kind of message?"}
+        C["compare_recommendations()<br/>comparison table"]
+        M["answer_from_memory()<br/>answer from the saved papers"]
+        S["analyze_supplied()<br/>papers supplied as JSON"]
+        L[("latest_report<br/>the last ranked papers")]
+    end
+
+    G["_general_chat() in web_app.py<br/>general chat"]
+
+    T --> R
+    R -- "comparison request" --> C
+    R -- "follow-up or small talk" --> M
+    R -- "new research" --> P
+    F -- "question and recommended papers" --> P
+    F -- "papers with their own text" --> S
+    W -- "Search mode" --> P
+    W -- "Search mode with a JSON upload" --> S
+    W -- "reply after a search" --> M
+    W -- "Chat mode: comparison request" --> C
+    W -- "Chat mode: any other message" --> G
+
+    subgraph P["Search pipeline: run() in research_pipeline.py"]
+        direction TB
+        P1["Step 1: clarify_question"] --> P2["Step 2: build_queries"]
+        P2 --> P3["Step 3: check_citation and screen<br/>each recommended paper"]
+        P3 --> P4["Step 4: find_papers, screen, grade_papers<br/>up to 5 search rounds"]
+        P4 --> P5["Step 5: rank and keep the top 5"]
+        P5 --> P6["Steps 6 and 7: extract, summarize, explain"]
+        P6 --> P7["explain_topic<br/>overview across the papers"]
+        P7 --> P8["Step 8: Report"]
+    end
+
+    P --> L
+    S --> L
+    L --> C
+    L --> M
+    P8 --> OUT["format_report()<br/>report text shown to the researcher"]
+
+    subgraph X["Outside the program"]
+        O[("Ollama<br/>llama3.2")]
+        AX[("arXiv API")]
+    end
+
+    P -. "ollama.generate()" .-> O
+    S -. "ollama.generate()" .-> O
+    P -. "web requests" .-> AX
+    R -. "ollama.chat()" .-> O
+    C -. "ollama.chat()" .-> O
+    M -. "ollama.chat()" .-> O
+    G -. "ollama.chat()" .-> O
+
+    OLD["main.py and main_adjust.py<br/>Phase 2 programs with their own copy of run()"]
+    U -.-> OLD
+```
+
+How to read it:
+
+- **Three layers.** The entry points take the user's words. The conversation layer decides what kind of message it is and keeps the last report. The search pipeline turns one question into one report.
+- **Two kinds of model call.** Everything that answers the user directly uses `ollama.chat()`. Every step inside a search uses `ollama.generate()`.
+- **One memory.** `latest_report` holds the ranked papers of the last search. Follow-up answers and comparisons read from it, so they need no new search.
+- **`main.py` and `main_adjust.py` are separate.** They are the Phase 2 programs. Nothing else imports them, and they do not import `research_pipeline.py`.
+
+## 3. File structure
+
+```text
+ls-baker/
+├── main_chat.py               The program: terminal conversation and file mode
+├── web_app.py                 The web page (Streamlit)
+├── research_pipeline.py       One search, from question to report
+├── main.py                    Phase 2 program, with its own older copy of the search
+├── main_adjust.py             An older copy of main.py
+├── llm/
+│   ├── arxiv_api.py           Every request to arXiv (no model)
+│   ├── verifier.py            Is a recommended paper real? (no model)
+│   ├── clarifier.py           Clean up the spoken question
+│   ├── search.py              Make search queries
+│   ├── screener.py            Does a paper fit the question?
+│   ├── rank.py                Grade how well a paper fits, from 0 to 100
+│   ├── details.py             Task, data, method, and results, each with a quote
+│   ├── summarizer.py          Three-point summary
+│   ├── explainer.py           Plain-English explanation of one paper
+│   ├── topic_explainer.py     Overview across the top papers
+│   ├── paper_comparison.py    Side-by-side comparison of 2 or 3 papers
+│   └── utils.py               Shared helpers: files, JSON, sentence splitting
+├── test_paper_comparison.py   10 tests of comparison, with fixed model answers
+├── test_topic_explainer.py    14 tests of the overview, with fixed model answers
+├── score.py                   Phase 1 scoring script for five of the tools
+├── data/
+│   ├── cases.json             10 papers used by score.py
+│   ├── my_cases/              30 more papers per tool, used by score.py
+│   └── verifier_test.json     17 recommended-paper entries for llm/verifier.py
+├── test2.json                 10 sample requests
+├── TEST3.json                 3 sample requests
+├── requirements.txt           One line: ollama>=0.6
+├── README.md
+└── ARCHITECTURE.md            This file
+```
+
+What depends on what:
+
+| File | Imports from this project |
+|---|---|
+| `web_app.py` | `main_chat` (`LitScout`, `MODEL`, `analyze_supplied`), `research_pipeline` (`run`, `format_report`), `llm.paper_comparison` |
+| `main_chat.py` | `llm.paper_comparison`, and on first use `research_pipeline` |
+| `research_pipeline.py` | `llm.arxiv_api`, `llm.clarifier`, `llm.details`, `llm.explainer`, `llm.rank`, `llm.screener`, `llm.search`, `llm.summarizer`, `llm.topic_explainer`, `llm.verifier` |
+| `main.py`, `main_adjust.py` | The same `llm` tools as `research_pipeline.py`, except `llm.topic_explainer`. `main_adjust.py` imports `grade_papers` inside a function. |
+| `llm/verifier.py` | `llm.arxiv_api`, `llm.utils` |
+| `llm/paper_comparison.py`, `llm/topic_explainer.py` | `llm.explainer` (`label_sentences`); `topic_explainer` also uses `llm.utils` |
+| Other `llm` tools | `llm.utils` only, or nothing |
+
+## 4. Features
+
+"Phase 2" means the feature existed in the Phase 2 program (`main.py`). "New" means it was added after that.
+
+| Feature | Phase 2 or new | How the user reaches it | What comes back | Where it lives |
+|---|---|---|---|---|
+| Search and rank | Phase 2 | Any of the three ways to start | The cleaned-up question, the search queries, and up to 5 ranked papers. Each has a title, an arXiv link, "Why read it", key details (task, data, method, results) with a quote for each, a three-point summary, one quoted sentence, and a plain-English explanation. | `run` in `research_pipeline.py` |
+| Check recommended papers | Phase 2 | File mode only: the `papers` list of a request | For each paper: `REAL_FITS` (it joins the ranking), `REAL_NOT_FIT` (with the reason), `BROKEN` (no such paper), or `UNCHECKED` (it could not be checked) | `llm/verifier.py`, then `_verify_and_screen` in `research_pipeline.py` |
+| Requests from a file | Phase 2 | `python3 main_chat.py requests.json` | One report per request in the file | `main` in `main_chat.py` |
+| Topic overview | New | Automatic, in every report that ranks 2 or more papers | Up to 5 short claims about what the papers say, each followed by the abstract sentences it rests on, such as `[#2 S3]`, and then those sentences in full | `llm/topic_explainer.py` |
+| Terminal conversation | New | `python3 main_chat.py` | Each message is handled as a new search, a question about the papers already found, a comparison, or small talk | `LitScout.chat` in `main_chat.py` |
+| Follow-up questions | New | In the terminal conversation, after a search: "explain paper 2 in plain words" | An answer written from the saved abstracts. For one named paper, the reply starts with "Essay 2:" and the paper's title. | `answer_from_memory` in `main_chat.py` |
+| Compare papers | New | In the terminal or the web page, after a search: "compare 1, 3" | A table with one column per paper and four rows: research question, method, data or setting, reported finding. Each cell is a quote with its sentence label, such as (#1 S3). | `llm/paper_comparison.py` |
+| Web page | New | `python3 -m streamlit run web_app.py` | A chat on the left with a Chat mode and a Search mode. On the right, a "Research library" with every paper found, the overview, and a button to download each report. | `web_app.py` |
+| Supplied papers | New | Web page: upload a JSON list of papers. File mode: a request with `top_papers`. | The supplied papers graded and ranked against the question, with no arXiv search and no check that the papers are real | `analyze_supplied` in `main_chat.py` |
+
+## 5. How the program flows
+
+### 5.1 Starting the program
+
+| Command | What happens |
+|---|---|
+| `python3 main_chat.py requests.json` | `main()` reads the file with `_read_requests`. For each request it makes a new `LitScout` and calls `batch_research`, which calls `run(question, papers)` or `analyze_supplied(question, papers)`, then prints `format_report(report)`. |
+| `python3 main_chat.py` | `main()` loops: read a line after `You:`, call `LitScout.chat(line)`, print the reply. `reset` starts a new `LitScout`. `quit` or `exit` stops. |
+| `python3 -m streamlit run web_app.py` | Streamlit runs the script again after every message. One `LitScout`, the chat shown so far, and the reports are kept in `st.session_state`. See 5.4. |
+| `python3 main.py requests.json` | The Phase 2 program. It uses its own copy of `run` inside `main.py`, with different search settings and no overview. |
+| `python3 main.py` or `python3 main_adjust.py` | The Phase 2 question-and-DOI prompt. No conversation. |
+
+### 5.2 One message in the terminal conversation
+
+This is `LitScout.chat(message)`.
+
+```mermaid
+flowchart TD
+    A(["One message typed in the terminal"]) --> B{"is_comparison_request()"}
+    B -- "yes" --> C{"At least 2 ranked papers,<br/>and 2 or 3 valid ranks named?"}
+    C -- "no" --> C1["Reply that says what to type"]
+    C -- "yes" --> C2["compare_papers()<br/>one ollama.chat() call"]
+    C2 --> C3["Comparison table"]
+    B -- "no" --> D{"classify_intent()"}
+    D -- "NEW_RESEARCH" --> E{"Does the message name a topic?"}
+    E -- "no, and there is no earlier topic" --> E1["Reply: What research topic would you<br/>like me to search for?"]
+    E -- "no, so reuse the last topic" --> F
+    E -- "yes" --> F["ollama.chat() with the research tool<br/>the tool call is not used"]
+    F --> G["run(topic)"]
+    G --> H["format_report(), then the comparison hint"]
+    D -- "FOLLOW_UP" --> I["answer_from_memory()<br/>ollama.chat() with the abstracts"]
+    D -- "GENERAL_CHAT" --> J["answer_from_memory()<br/>ollama.chat() with no papers"]
+```
+
+**How `classify_intent` decides.** The first rule that matches wins. The model is asked only when no rule matches.
+
+1. The message names a paper by rank ("paper 2", "second essay"), has a word such as "explain", "describe", "summarize", "compare", "tell me", or "show me", and has no word such as "find" or "search": `FOLLOW_UP`.
+2. The message asks to change topic, or has "find", "search", "retrieve", "look for", "recommend", "suggest", "show", "give", or "provide" followed within 100 characters by "paper", "essay", "article", "studies", "literature", or "publication", and does not say "don't search": `NEW_RESEARCH`.
+3. The message names a paper by rank: `FOLLOW_UP`.
+4. The message is only a greeting, thanks, or "ok": `GENERAL_CHAT`.
+5. Nothing has been searched yet, the message starts with a question word ("how", "what", "why", "explain", "tell me about"), and it does not say "you" or "LitScout": `NEW_RESEARCH`.
+6. Otherwise one `ollama.chat()` call returns one of the three names. If the answer is not one of them: `FOLLOW_UP` when a report exists, and `NEW_RESEARCH` when none does.
+
+**How the topic of a new search is chosen.**
+
+- "find me some papers", with no topic in it, repeats the last topic. If there is no last topic, the reply is "What research topic would you like me to search for?"
+- Otherwise the topic is the user's own words. "change my topic to" is cut from the front, and "find me some papers" is cut from the end.
+- One `ollama.chat()` call is made with the `research` tool. The program then calls `run` with the topic above whether or not the model called the tool, and it ignores the question the model passed to the tool.
+
+**How a follow-up is answered.** `answer_from_memory` builds a JSON object with the topic, the ranks the user named, the chosen papers, and the question. It sends that to `ollama.chat()` with a prompt that tells the model to use only the supplied abstracts.
+
+- If the user named ranks, only those papers are sent, and earlier messages are left out.
+- If a named rank does not exist, the code replies "The requested paper is unavailable. Available ranks: ..." without calling the model.
+- If the user named exactly one rank, the code itself writes the heading: "Essay", the rank, and the paper's title.
+- If the user named no rank, all ranked papers and up to 7 earlier messages are sent.
+- For small talk (`GENERAL_CHAT`), no papers are sent, but the same prompt and up to 7 earlier messages are.
+
+### 5.3 One search
+
+This is `run(question, user_entries)` in `research_pipeline.py`. Every model call in it is `ollama.generate()`. A step that fails adds a line to the report's `warnings`, and the run goes on. The step names below are the ones the code prints ("Step 1/8", ...).
+
+```mermaid
+flowchart TD
+    S(["Question, plus optional recommended papers"]) --> A["Step 1: clarify_question<br/>clean question and screening criteria"]
+    A --> B["Step 2: build_queries<br/>3 to 5 search queries"]
+    B --> C{"Recommended papers?"}
+    C -- "yes" --> D["Step 3: check_citation asks arXiv,<br/>then screen each real paper"]
+    D --> D1["Status: real_fits, real_not_fit,<br/>broken, or unchecked"]
+    D1 --> E
+    C -- "no" --> E["Step 4: find_papers on arXiv"]
+    E --> F["screen each paper, then<br/>grade_papers each paper that fits"]
+    F --> G{"Do 5 papers fit?"}
+    G -- "yes" --> K
+    G -- "no, and rounds are left" --> H["build_queries again, given<br/>the queries already tried"]
+    H -- "new queries" --> E
+    H -- "none, or it failed" --> I
+    G -- "no, and no rounds are left" --> I["Grade the screened-out papers<br/>and keep those graded 75 or more"]
+    I --> K["Step 5: sort by grade, keep the top 5"]
+    K --> L["Steps 6 and 7: extract, summarize,<br/>and explain each of the top 5"]
+    L --> M["explain_topic<br/>overview across the papers"]
+    M --> N(["Step 8: Report, then format_report"])
+```
+
+- **Step 1: clean up the question.** `clarify_question` removes filler words and writes the screening criteria. If the cleaned question starts with a different question word than the original ("how" became "what"), the original question is used.
+- **Step 2: make search queries.** `build_queries` returns 3 to 5 queries of 2 to 5 words. If it fails, `fallback_query` builds one query from the question's own words, with no model.
+- **Step 3: check recommended papers.** For each entry, `check_citation` asks arXiv. A real paper is then screened against the question. If the screener says no, the paper is graded once, and a grade of 90 or more keeps it. The status becomes `real_fits` or `real_not_fit`. A `broken` or `unchecked` paper never enters the ranking.
+- **Step 4: search and screen, in up to 5 rounds.**
+   - `find_papers` runs the round's queries and mixes the results: the first result of each query, then the second of each, and so on. Round 1 takes up to 12 results per query and 30 papers in all. Later rounds take up to 17, 22, 27, and 30 per query, and 24 papers in all. At most 126 papers are screened in one run.
+   - Each paper goes to `screen`. A paper that fits is graded at once with `grade_papers`, and dropped if its grade is below 10.
+   - **Screening stops the moment 5 papers fit.** Papers later in the list are never looked at.
+   - If arXiv cannot be reached, the search stops and a warning is added.
+   - Before the next round, `build_queries` is called again with the queries already tried and up to 8 reasons papers were screened out. Queries that only reorder earlier words are dropped. If it fails, or gives nothing new, the search stops and a warning is added.
+- **Second chance.** If fewer than 5 papers fit, every screened-out paper is graded, and those graded 75 or more are added.
+- **Step 5: rank.** Sort by grade, highest first. On equal grades a recommended paper comes first; after that the order is by arXiv ID. Keep the top 5.
+- **Steps 6 and 7: read the top 5.** `extract`, `summarize`, and `explain` run on each.
+- **Overview.** `explain_topic` runs on the top papers when there are 2 or more (see 5.6).
+- **Step 8: finish.** Each recommended paper gets its rank. One that fits but ranks below 5 gets the message "The paper is real and relevant, but five other papers ranked higher." `run` returns the Report, and `format_report` turns it into text.
+
+### 5.4 The web page
+
+This is `web_app.py`. The page has a mode, kept in `st.session_state.mode`: not chosen yet, `chat`, or `search`.
+
+```mermaid
+flowchart TD
+    A(["Message typed in the web page"]) --> B{"Current mode"}
+    B -- "not chosen yet" --> C{"What was typed?"}
+    C -- "Chat" --> C1["Mode becomes chat"]
+    C -- "Search" --> C2["Mode becomes search"]
+    C -- "anything else" --> C3["Reply: Please type Chat or Search"]
+    B -- "chat" --> D{"What was typed?"}
+    D -- "Search Article" --> C2
+    D -- "a comparison request" --> D1["agent.compare_recommendations()"]
+    D -- "anything else" --> D2["_general_chat()<br/>ollama.chat() without the papers"]
+    B -- "search" --> E{"JSON file uploaded?"}
+    E -- "yes" --> E1["analyze_supplied()"]
+    E -- "no" --> E2["run(question)"]
+    E1 --> F["Report added to the Research library"]
+    E2 --> F
+    F --> G["Reply: agent.answer_from_memory(),<br/>then the overview and the comparison hint"]
+    G --> C1
+```
+
+1. A new conversation starts with "Welcome to LitScout, Do you want to chat with me or search for ArXiv articles? (please type in Chat or Search)". Until the user types `Chat` or `Search`, every other message gets "Please type **Chat** or **Search** to choose a mode."
+2. **Search mode** takes exactly one message as the research question.
+   - With an uploaded JSON file, `analyze_supplied` ranks the uploaded papers. With no file, `run(question)` searches arXiv. No recommended papers are passed, so nothing is checked against arXiv as a citation.
+   - The report is added to the "Research library" column on the right.
+   - The chat reply is written by `agent.answer_from_memory(question, "FOLLOW_UP")`: the model answers the research question from the ranked abstracts. The overview text and the comparison hint are added after it. If no paper was ranked, the reply is `format_report(report)`.
+   - The mode goes back to `chat`.
+3. **Chat mode.**
+   - `Search Article` switches to Search mode.
+   - A comparison request goes to `agent.compare_recommendations`, the same code the terminal uses.
+   - Any other message goes to `_general_chat`. It sends `ollama.chat()` a short system prompt and the last 12 general-chat messages. **The search question, the reply after a search, and the papers are not in that list.** The text `(If you want to search for ArXiv Articles, then type "Search Article")` is added to every reply.
+4. **The sidebar** has a "New conversation" button, a check box "Find or add research papers" (when it is off, Search mode replies "Research is turned off."), and the JSON upload.
+5. **Several passes per message.** The script saves the user's message and reruns, reruns once more so the message is on screen, and only then does the work and reruns to show the reply.
+
+The page does not use `LitScout.chat` or `classify_intent`. The user picks the mode by typing a word. Because the general chat is never given the papers, a follow-up question in the web page cannot be answered from them (problem 7).
+
+### 5.5 A comparison
+
+This is `compare_recommendations` in `main_chat.py`, then `compare_papers` in `llm/paper_comparison.py`.
+
+1. The latest report must hold at least 2 papers, and the message must name 2 or 3 different ranks that exist. If not, the reply says what to type, and the model is not called.
+2. Each chosen abstract is split into labeled sentences (`S1`, `S2`, ...).
+3. One `ollama.chat()` call is made. Its answer format only allows, for each paper and each of the four rows, a sentence label of that same paper (or `NONE`) and a short excerpt.
+4. The code checks each excerpt. It must appear word for word in a sentence of that same paper. If the model gave the wrong label but the excerpt is found in exactly one sentence, the label is corrected. If the excerpt is not found, the whole cited sentence is shown instead.
+5. A cell with nothing usable falls back to the quote that `extract` found for that row during the search. If there is none, the cell says "No verified excerpt for this field".
+6. The reply is the table, then "Suggested first read" if the model picked one, then "Abstract evidence": every cited sentence in full.
+
+### 5.6 The topic overview
+
+This is `add_topic_overview` in `research_pipeline.py`, then `explain_topic` in `llm/topic_explainer.py`. It runs at the end of every search and every supplied-papers run that ranks 2 or more papers. Setting `ENABLE_TOPIC_OVERVIEW = False` turns it off.
+
+1. Every abstract sentence of the ranked papers gets a reference, such as `#2 S3` (paper 2, sentence 3).
+2. One `ollama.generate()` call asks for up to 5 short claims. Its answer format only allows citations that are real references.
+3. The code drops a claim that is malformed, repeated, shorter than 4 or longer than 45 words, or that shares fewer than 2 distinctive words with the sentences it cites.
+4. If a claim uses words from the research question that its cited sentences lack, one more model call asks only whether those sentences discuss those words. If not, the claim is dropped.
+5. One model call per remaining claim asks whether the cited sentences support it. Unsupported claims are dropped.
+6. If no claim is left, the whole thing is tried once more with a request for simpler claims. If still none, there is no overview, and the report gets the warning "Topic overview skipped: no claim could be verified against the abstracts."
+7. The result has `text` (the claims, each followed by its references), `claims`, and `evidence` (each reference with its exact sentence). The report prints it under "OVERVIEW ACROSS THESE PAPERS".
+
+### 5.7 Supplied papers
+
+This is `analyze_supplied(question, papers)` in `main_chat.py`.
+
+1. Each paper must be a JSON object with text (`paper_text`, `abstract`, or `content`) and a link (`link`, `url`, or `URL`). If one is missing, the function raises `ValueError("Paper N requires content and URL.")`. The web page also requires a `title`.
+2. `grade_papers` grades every paper against the question. The papers are sorted by grade, and the top 5 are kept.
+3. `extract`, `summarize`, `explain`, and the overview run on those papers.
+4. The report has no cleaned question, no search queries, and no citation checks. The papers are not screened and are not checked against arXiv.
+
+In file mode a request counts as supplied papers when it has a `top_papers` list, or when **every** item of `papers` is an object that carries `paper_text`, `abstract`, or `content`.
+
+## 6. Shared data
+
+All of these are plain Python dictionaries.
+
+- **Paper:** `arxiv_id`, `title`, `abstract`, `link`, `paper_text`, `source` (`"user"` or `"search"`). Later steps add `screening`, `grade`, `reason`, `rank`, `details`, `summary`, `explanation`, `quote`. A paper found by `find_papers` in `research_pipeline.py` also has `search_query`. A supplied paper has `id` (its position in the list) and no `arxiv_id`.
+- **`paper_text`:** the abstract with one numbered sentence per line: `"[S1] ...\n[S2] ..."`. Every tool reads this, and the labels are how quotes are looked up.
+- **CitationCheck:** `doi`, `status`, `message`, `mismatches`, `paper`, `rank`. `check_citation` sets `status` to `real`, `broken`, or `unchecked`. `run` changes `real` to `real_fits` or `real_not_fit`.
+- **Report:** `original_question`, `clarified_question`, `is_clear`, `note`, `queries`, `citation_checks`, `ranking` (the top 5 Papers), `warnings`, `topic_overview`. A supplied-papers report has only `original_question`, `clarified_question`, `is_clear`, `ranking`, `warnings`, and `topic_overview`.
+- **Topic overview:** `None`, or `text`, `claims` (each with `text` and `citations`), and `evidence` (reference to sentence).
+- **Request file:** a list of `{"question": "...", "papers": [...]}`. One request object on its own is also accepted. Each item of `papers` is a DOI string, or an object with some of `doi`, `title`, `abstract`.
+- **Upload file for the web page:** a list of `{"title": "...", "abstract": "...", "url": "..."}`. An object with a `top_papers` or `papers` list is also accepted.
+
+## 7. Where the model is called
+
+Every call uses `llama3.2`.
+
+| Where | Call | Answer format | Options |
+|---|---|---|---|
+| `classify_intent` in `main_chat.py` | `ollama.chat()` | One of three names, as text | temperature 0 |
+| `chat` in `main_chat.py` (the `research` tool) | `ollama.chat()` with `tools` | A tool call | temperature 0 |
+| `answer_from_memory` in `main_chat.py` | `ollama.chat()` | Free text | temperature 0, `num_ctx` 16384 |
+| `compare_papers` in `llm/paper_comparison.py` | `ollama.chat()` | JSON that must match a schema | temperature 0, `num_ctx` 12288 |
+| `_general_chat` in `web_app.py` | `ollama.chat()` | Free text | temperature 0 |
+| `clarify_question` | `ollama.generate()` | JSON | temperature 0 |
+| `build_queries` | `ollama.generate()` | JSON that must match a schema | temperature 0 |
+| `screen` | `ollama.generate()` | JSON | temperature 0, at most 500 tokens |
+| `grade_papers` | `ollama.generate()` | JSON that must match a schema | temperature 0, at most 300 tokens |
+| `extract` | `ollama.generate()` | JSON | at most 500 tokens. No temperature is set, so this is the one step that can change from run to run. |
+| `summarize` | `ollama.generate()` | JSON | temperature 0, seed 42 plus the try number, at most 500 tokens |
+| `explain` | `ollama.generate()`, twice per try | JSON that must match a schema | temperature 0, seed 42, at most 250 tokens (40 for the support check) |
+| `explain_topic` | `ollama.generate()`, once for the claims and once or twice per claim | JSON that must match a schema | temperature 0, seed 42, `num_ctx` 8192, at most 700 tokens (40 for each check) |
+
+No model is used by `llm/arxiv_api.py`, `llm/verifier.py`, `format_report`, or the code that looks up every quote.
+
+**One side effect of the mixed `num_ctx` values.** Ollama loads the model again each time a call asks for a different context size. Its log for the test runs shows "reloading model ... runner options changed" each time the program moved between a call with no `num_ctx` (4096 on this computer) and a call with 8192, 12288, or 16384. Each reload took about 1 second here.
+
+## 8. Files and functions
+
+Each table lists every function in the file. "Problem N" points to the numbered list in section 9.9.
+
+### `main_chat.py`: the program (329 lines)
+
+The terminal conversation, the file mode, and the choice between search, follow-up, and comparison.
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `MODEL` | | `"llama3.2"`, used for every `ollama.chat()` call |
+| `TOOL_SCHEMAS` | | The description of one tool, `research(question)`, given to the model |
+| `SYSTEM_PROMPT` | | A long routing prompt with examples. It is stored as the first message of every `LitScout`, but no model call sends it. |
+| `load_dependencies()` | | Imports `ollama` and the pipeline functions the first time a `LitScout` is made, so the test files can load this file without them |
+| `LitScout()` | | One conversation. It holds `messages` (the history), `tools`, `latest_report`, `research_history`, and `last_research_question`. |
+| `LitScout.research(question)` | A topic | The Report from `run(question)` |
+| `LitScout.remember_report(report)` | A Report | Stores it as the latest report and records its question as the current topic |
+| `LitScout._reply(content)` | Reply text | Adds it to the history and returns it |
+| `LitScout._history()` | | The last 8 user and assistant messages |
+| `LitScout.requested_ranks(question)` | A message | The ranks it names: "paper 2 and the fourth essay" gives `[2, 4]`. Only the first number after each word is read, so "papers 4 and 5" gives `[4]`. |
+| `LitScout.answer_from_memory(question, intent)` | A message and its kind | The reply to a follow-up or to small talk, from one `ollama.chat()` call. See 5.2. |
+| `LitScout.compare_recommendations(question)` | A comparison request | The comparison table, or a sentence that says what to type. A model or format error gives "I couldn't generate a comparison with valid abstract references. Try again." |
+| `LitScout._finish_research(report, offer_comparison=False)` | A Report | Remembers the report and returns `format_report(report)`. In a conversation the comparison hint is added. |
+| `LitScout.classify_intent(question)` | A message | `"NEW_RESEARCH"`, `"FOLLOW_UP"`, or `"GENERAL_CHAT"`. See 5.2. |
+| `LitScout.needs_research(question)` | A message | `True` when `classify_intent` says `NEW_RESEARCH`. Nothing calls it now. |
+| `LitScout.chat(question)` | One message | The reply. See 5.2. |
+| `LitScout.batch_research(question, papers, supplied)` | One request from a file | The report text. It calls `analyze_supplied` when `supplied` is given, and `run(question, papers)` when it is not. |
+| `analyze_supplied(question, papers)` | A question and a list of paper objects | A Report with no search. See 5.7. |
+| `main()` | An optional file name on the command line | File mode or conversation mode. See 5.1. |
+
+Known problems: 1, 2, 5, 9, 10, 11, 12, 13, 19, and 21.
+
+### `web_app.py`: the web page (242 lines)
+
+Streamlit runs this file from the top after every click or message.
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `CHAT_SYSTEM_PROMPT` | | The system message for general chat: be friendly and brief, do not mention internal labels, do not claim to have searched |
+| `CHAT_SEARCH_HINT` | | `(If you want to search for ArXiv Articles, then type "Search Article")`, added to every general-chat reply |
+| `WELCOME` | | The first message of a new conversation |
+| `_initialize_state()` | | Fills `st.session_state` on first run: `agent` (a `LitScout`), `transcript`, `reports`, `mode`, `pending_question`, `pending_render`, `research_enabled`, `general_messages` |
+| `_load_supplied_papers(upload)` | The uploaded file | The list of papers. Raises `ValueError` with a plain message for a file that is not JSON, an empty list, or a paper with no text, no link, or no title. |
+| `_general_chat(question)` | A chat message | The model's reply plus the search hint, from one `ollama.chat()` call on `general_messages`. Keeps the system message and the last 12 messages. |
+| `_run_search(question, upload)` | The research question; the upload or `None` | The chat reply after a search. See 5.4. Adds the report to `reports`, tells the agent to remember it, and sets the mode to `chat`. |
+| `_handle_input(question, upload)` | One message | The reply, chosen by the current mode. See 5.4. |
+| Script body | | Sidebar (new conversation, check box, upload). Left column: the chat so far. Right column, "Research library": for each report, newest first, the overview, then each ranked paper in a box that opens, with its link, "Why read it", key details, summary, quote, explanation, and abstract; a "Download report" button that saves `format_report(report)` as a text file; and the report's warnings. Bottom: the chat box and the three-pass handling of a new message. |
+
+Known problems: 5, 7, 8, 20, and 21.
+
+### `research_pipeline.py`: one search (550 lines)
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `ENABLE_TOPIC_OVERVIEW` | | `True`. Set it to `False` to skip the overview. |
+| `AUDIENCE`, `TOP_N` | | `"a new student in a research lab"`; `5` |
+| `MIN_RELEVANCE` | | `10`: a paper that fits but is graded below this is dropped |
+| `MAX_SEARCH_ROUNDS`, `MAX_PER_QUERY`, `DEEP_SEARCH_PER_QUERY` | | `5`, `12`, `30` |
+| `FIRST_ROUND_TOTAL`, `EXTRA_ROUND_TOTAL`, `MAX_CANDIDATES_TOTAL` | | `30`, `24`, `126` |
+| `progress(message, started=None)` | A line of text | Prints it at once with `[LitScout]` in front, so a slow step can be seen. `started` is not used. |
+| `_query_key(query)` | A query | Its words in lowercase, sorted, so two queries with the same words in a different order count as the same |
+| `_safe_text(value)` | Anything | The value if it is a string, or `""` |
+| `_entry_label(entry)` | A recommended paper | Its DOI, or its title, for progress lines |
+| `_call_verifier(entry, question, criteria)` | A recommended paper | The result of `check_citation(entry)`. It looks for four possible function names and works out the arguments from the function's signature. |
+| `_normalize_check(entry, result)` | A verifier result | A CitationCheck with every key present |
+| `_paper_id(paper)` | A Paper | Its `arxiv_id`, or `id` |
+| `_screen_paper(paper, question, criteria, source)` | A Paper | The Paper with `screening` and `source` set when the decision is `include`; `None` when it is `exclude` |
+| `_verify_and_screen(entry, question, criteria, started)` | A recommended paper | `(CitationCheck, Paper or None)`. See step 3 of 5.3. |
+| `_grade_papers(question, papers, warnings)` | Papers | Adds `grade` and `reason` to each. A paper that could not be graded gets grade `None` and the screener's reason. |
+| `_rank_papers(papers)` | Papers | Sorted by grade, recommended papers first on equal grades |
+| `add_topic_overview(question, papers, warnings, started=None)` | The question and the ranked papers | The overview, or `None`. A failure becomes a warning and never stops the run. |
+| `run(question, user_entries=None)` | The question as asked; recommended papers | The Report. See 5.3. Raises `ValueError` only for an empty question. |
+| `format_report(report)` | A Report | The text shown to the user: the question, the recommended papers, the ranked papers, the overview, and the warnings |
+| `_read_user_papers()`, `_run_and_print(question, entries)` | | Copied from `main.py`. Nothing calls them. |
+| `_read_requests(filename)` | A JSON file name | A list of requests. Raises `ValueError` for an empty list, a missing question, `papers` that is not a list, or an item that is not a string or an object. |
+
+Known problems: 3, 6, 18, 21, and 22.
+
+### `llm/topic_explainer.py`: overview across the papers (321 lines)
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `MODEL`, `SEED`, `MAX_CLAIMS`, `MIN_SHARED_WORDS` | | `"llama3.2"`, `42`, `5`, `2` |
+| `OPTIONS` | | temperature 0, seed 42, `num_ctx` 8192, shared by every call in this file |
+| `_COMMON_WORDS` | | Words too common to show that a claim and a sentence are about the same thing |
+| `_reference(rank, label)` | `2`, `"S3"` | `"#2 S3"` |
+| `_summary_points(summary)` | The summarizer's three lines | A list of `{"point": ..., "sentence": "S2"}`, given to the model as hints |
+| `_sources(papers)` | The ranked papers | Every reference mapped to its exact abstract sentence, in rank order |
+| `_context(question, papers)` | | The JSON text sent to the model: the question, and for each paper its rank, title, labeled sentences, summary hints, and plain-English hint |
+| `_build_prompt(audience, context)` | | The prompt |
+| `_claims_schema(references)` | The valid references | The answer format: up to 5 claims, each with `text` and 1 to 3 `citations` taken from the valid references |
+| `_content_stems(text)` | Text | Its distinctive words, cut to 5 letters, so "chunking" and "chunks" match |
+| `_clean_claims(raw_claims, sources)` | The model's claims | The well-formed claims. See step 3 of 5.6. |
+| `_is_supported(claim, sources)` | One claim | `True` when a model call says the cited sentences support it |
+| `_missing_question_terms(claim, question, sources)` | One claim | Words the claim takes from the question that its cited sentences lack |
+| `_discusses(terms, claim, sources)` | Those words | `True` when a model call says the cited sentences discuss them |
+| `_check_question_terms(claims, question, sources)` | Claims | The claims that pass step 4 of 5.6 |
+| `_check_support(claims, sources)` | Claims | The claims that pass step 5 of 5.6 |
+| `_format(claims, sources)` | Claims | `{"text": ..., "claims": ..., "evidence": ...}` |
+| `explain_topic(question, papers, audience)` | The question, the ranked papers, the reader | The overview, or `None` when there are fewer than 2 papers or no claim could be verified |
+
+Running the file on its own (`python3 -m llm.topic_explainer`) prints an overview of two sample papers.
+
+### `llm/paper_comparison.py`: compare ranked papers (222 lines)
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `DIMENSIONS` | | The four rows: `task` "Research question", `method` "Method", `data` "Data or setting", `results` "Reported finding" |
+| `is_comparison_request(question)` | A message | `True` for "compare 1, 3", "compare papers 1 and 2", "what's the difference between paper 2 and 4", a bare "compare", and a message that is only numbers ("1, 3"). `False` for "compare transformers and CNNs", which is a question about a topic. |
+| `comparison_hint(count)` | How many papers are ranked | The sentence that invites a comparison, or `""` with fewer than 2 papers |
+| `selected_ranks(question)` | A message | Every whole number in it, without repeats, in order |
+| `_comparison_schema(papers)` | The labeled sentences of each chosen paper | The answer format. For each paper and row: an `excerpt`, and an `evidence` label that must be one of that paper's labels or `NONE`. Also `start_with`: a chosen rank or null. |
+| `_display(value)` | Text | The text on one line, with the vertical bar made safe for a table |
+| `_resolve_excerpt(excerpt, preferred_label, sentences)` | The model's excerpt and label; one paper's sentences | `(label, exact text)` when the excerpt is found in that paper, preferring the model's label. `None` when it is not found, or is found in several sentences. |
+| `compare_papers(report, ranks, model)` | The latest report; 2 or 3 ranks; the model name | The comparison as Markdown text. See 5.5. Raises `ValueError`, `KeyError`, or `TypeError` on an answer it cannot read. The caller turns these into a plain message. |
+
+Known problems: 14.
+
+### `llm/arxiv_api.py`: everything that talks to arXiv (651 lines)
+
+No model. It uses only Python's own `urllib` and `xml.etree.ElementTree`.
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `WAIT_SECONDS`, `TRIES`, `REQUEST_TIMEOUT` | | `3` seconds between requests; `2` tries; `15` seconds before giving up on one request |
+| `BUSY_WAIT_SECONDS`, `MAX_BUSY_WAIT_SECONDS` | | When arXiv says it is busy: wait `15` seconds if it does not say how long, and give up at once if it asks for more than `20` |
+| `MAX_PER_REQUEST` | | At most `30` papers from one request |
+| `saved_answers` | | Replies already received, so the same request is never sent twice in one run |
+| `COMMON_WORDS` | | Very common words ("the", "of", ...) left out of every search |
+| `parse_arxiv_id(reference)` | A DOI, an arXiv web address, or an ID | The arXiv ID, such as `"1706.03762"`, or `None`. It does not contact arXiv. |
+| `explain_problem(problem)` | The error a request ended with | One or two plain sentences on the cause and what to do |
+| `ask_arxiv(params)` | The parts of one request | The papers in arXiv's reply, as XML items. It waits between requests and retries. Raises `ConnectionError` when arXiv cannot be reached, and `ValueError` when arXiv refuses the request. |
+| `number_sentences(abstract)` | An abstract | `paper_text`: `"[S1] ...\n[S2] ..."` |
+| `entry_to_paper(entry)` | One XML item | A Paper, or `None` if the item is not a paper |
+| `fetch_paper(arxiv_id)` | An arXiv ID | The Paper, or `None` if no such paper exists. Raises `ConnectionError` if arXiv cannot be reached, so "does not exist" and "could not check" stay apart. |
+| `run_search(search_query, max_results, start=0)` | A search in arXiv's own form | A list of Papers, best match first |
+| `search_arxiv(query, max_results=10, start=0)` | Keywords. Words separated by spaces must all appear. `OR` in capital letters separates alternative sets of words. | A list of Papers, best match first |
+| `simplify(text)` | Text | Lowercase letters and digits only, for comparing: `"$A_4$"` and `"A4"` become alike |
+| `title_match(title_a, title_b)` | Two titles | A number from 0 (nothing in common) to 1 (the same) |
+| `title_search(words, max_results)` | Words | Papers whose title has every word. It stops with an error today (problem 4). |
+| `search_by_title(title, max_results=5)` | A title, or most of it | A list of Papers, closest title first |
+| `find_papers(queries, exclude_ids, max_per_query=5, max_total=5, *, page_offsets=None)` | Queries; IDs already held | Papers with no repeats and `source` set to `"search"`: the first result of each query, then the second of each, and so on. It stops searching after two connection failures in a row, and raises `ConnectionError` only if every query failed. With `page_offsets`, it remembers which page of each query to ask for next and records each paper's `search_query`. |
+
+Known problems: 4 and 21.
+
+### `llm/verifier.py`: is a recommended paper real? (103 lines)
+
+No model, so it cannot make up a paper.
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `same_key(text)` | Text | Lowercase letters and digits with no spaces, for comparing titles and abstracts |
+| `check_citation(entry)` | A DOI string, or an object with some of `doi`, `title`, `abstract` | A CitationCheck. With a DOI, the DOI decides: `real` if arXiv has it, `broken` if not, or if it is not an arXiv DOI. A wrong title or abstract on a real DOI is listed in `mismatches`. With no DOI, the title must equal an arXiv title once capital letters, accents, punctuation, and spaces are ignored. Any error while asking arXiv gives `unchecked`. It never raises. |
+
+Running the file on its own (`python3 llm/verifier.py`) checks the 17 entries in `data/verifier_test.json`.
+
+Known problems: 4, 21, and 22.
+
+### `llm/clarifier.py`: clean up the question (105 lines)
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `_build_prompt(question)` | The question as asked | The prompt |
+| `_validate_result(result)` | The model's answer | The answer, checked: four keys; a `clarified_question` of 5 to 40 words that ends in `?`; a non-empty `criteria`; a `note` only when `is_clear` is false |
+| `clarify_question(question)` | The question, filler words included | `{"is_clear": bool, "clarified_question": str, "note": str, "criteria": str}`. Raises `ValueError` after 3 failed tries; `run` then uses the question as typed. |
+
+It has no test block, so it cannot be tried on its own. Known problems: 15 and 23.
+
+### `llm/search.py`: make search queries (221 lines)
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `_build_prompt(question)` | The cleaned question | The prompt, which asks for exactly 4 queries |
+| `_validate_queries(queries)` | The model's list | 3 to 5 different queries, each 2 to 5 lowercase words with no punctuation and no `and`, `or`, or `not`. Raises `ValueError` otherwise. |
+| `_get_response_text(response)` | Ollama's reply | Its text |
+| `_parse_query_response(raw_text)` | The text | The list of queries |
+| `build_queries(question, *, earlier_queries=(), rejection_reasons=())` | The cleaned question; for a later round, the queries already tried and why papers were screened out | A list of queries not tried before. Raises `ValueError` after 3 failed tries. |
+| `fallback_query(question)` | The question | One query from its first 5 meaningful words, with no model |
+
+Known problems: 6 (a later-round call can fail with "The follow-up repeated the previous search queries").
+
+### `llm/screener.py`: does a paper fit the question? (145 lines)
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `build_prompt(paper_text, research_question, criteria)` | | The prompt |
+| `screen(paper_text, research_question, criteria)` | A numbered abstract, the question, the criteria | `{"decision": "include" or "exclude", "reason": str}`. Raises `ValueError` after 3 answers that cannot be used. The three tries send the same prompt at temperature 0. |
+
+Known problems: 6.
+
+### `llm/rank.py`: how well does a paper fit? (183 lines)
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `build_prompt(question, paper_text)` | | The prompt, with the 0 to 100 scale |
+| `_response_text(result)`, `_parse_and_validate(raw_text)` | Ollama's reply | `{"grade": whole number from 0 to 100, "reason": str}` |
+| `grade_papers(question, paper_list, Grading_Aspect)` | The question; a list of Papers; the key to grade on, normally `"paper_text"` | A dictionary keyed by position in the list, starting at 1: `{1: {"grade": 84, "reason": "..."}}`. A paper that fails 3 tries is left out. The `reason` is what the report shows as "Why read it". |
+| `rank_papers(grades_dict)` | The output above | The same dictionary, highest grade first. Used only by this file's own test block. |
+| `grade_multiple_aspects(question, paper_list, Grading_Aspects)` | Several keys to grade on | Grades for each, with their mean. Nothing calls it. |
+
+Known problems: 6 and 21.
+
+### `llm/details.py`: task, data, method, results (235 lines)
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `build_prompt(paper_text)` | | The prompt |
+| `label_sentences(paper_text)` | An abstract | The abstract as text with `[S1]` labels, added if missing |
+| `text_to_dict(text)` | A labeled abstract | `{"S1": "sentence", ...}` |
+| `extract(paper_text)` | A numbered abstract | `{"task": {"value": str, "quote": str}, "data": {...}, "method": {...}, "results": {...}}`. The model gives a sentence label, and the code copies that sentence as `quote`. A missing item is `{"value": "Not specified", "quote": ""}`. Raises `ValueError("Extract failed after 3 attempts")` after 3 failed tries. |
+
+Known problems: 23.
+
+### `llm/summarizer.py`: three-point summary (163 lines)
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `build_prompt(paper_text)` | | The prompt |
+| `check_points(result, paper_text)` | The model's answer | Raises `ValueError` unless it is three points that cite three different labels, all found in the abstract |
+| `summarize(paper_text)` | A numbered abstract | `"- point [S1]\n- point [S2]\n- point [S3]"`. Each try uses a different seed, so a retry does not repeat a rejected answer. Raises `ValueError` after 3 failed tries. |
+
+An abstract with fewer than three sentences can never pass `check_points`, so it gets no summary and a warning. Text with no `[S1]` labels cannot pass either (problem 13).
+
+### `llm/explainer.py`: plain-English explanation (125 lines)
+
+| Name | Input | Output and behavior |
+|---|---|---|
+| `label_sentences(paper_text)` | An abstract, with or without labels | `{"S1": "sentence", ...}`. Also used by `llm/paper_comparison.py` and `llm/topic_explainer.py`. |
+| `labeled_text(sentences)` | That dictionary | `"[S1] ...\n[S2] ..."` |
+| `build_prompt(paper_text, audience)` | | The prompt |
+| `_generate(prompt, schema, seed, num_predict)` | | One `ollama.generate()` call, read as a dictionary |
+| `_is_supported(paper_text, explanation, quote)` | | `True` when a second model call judges that the abstract backs up every claim in the explanation |
+| `explain(paper_text, audience)` | A numbered abstract; who it is for | `{"explanation": str, "quote": str}`. The model gives a sentence label, and the code copies the sentence as `quote`. After 3 tries without a supported explanation it returns an empty `explanation` and the abstract's first sentence as `quote`. Raises `ValueError` only for an abstract with no sentences. |
+
+`details.py` and `explainer.py` each have a function named `label_sentences`. They return different types: text in `details.py`, a dictionary in `explainer.py`.
+
+### `llm/utils.py`: shared helpers (66 lines)
+
+The file says "Do not change this file."
+
+| Name | Output |
+|---|---|
+| `load_data(name)`, `save_data(name, data)`, `load_text(name)` | Read and write files in `data/`, always as UTF-8 |
+| `read_json(text)` | The model's JSON answer as a dictionary, or `{}` if it is not complete JSON |
+| `split_sentences(text)` | The sentences of a text, without splitting after "e.g.", "Dr.", and similar |
+
+### `main.py` and `main_adjust.py`: the Phase 2 programs (634 and 428 lines)
+
+`research_pipeline.py` began as a copy of `main.py`. The three files now differ:
+
+| | `research_pipeline.py` | `main.py` | `main_adjust.py` |
+|---|---|---|---|
+| Used by | `main_chat.py`, `web_app.py` | Itself only | Itself only |
+| Reads a request file | Through `main_chat.py` | Yes | No |
+| Lowest grade kept | 10 | 50 | No cut |
+| Search rounds | Up to 5 | Up to 4 | Up to 3 |
+| Results per query | 12, then 17 to 30 | 8 | 10, then 20 |
+| Queries for later rounds | `build_queries` with the queries already tried; the search stops if it gives nothing new | `_follow_up_queries`: the next page of the best query, plus new queries; shorter versions of the old queries if `build_queries` fails | `broaden_queries`: drop the last word of each query, then use the 2 most common words |
+| Stops screening when 5 fit | Yes | Yes | No: it screens every paper found in the round |
+| Second chance for screened-out papers | Yes, at grade 75 or more | No | No |
+| Topic overview | Yes | No | No |
+| Calls `ollama.chat()` | No (its callers do) | No | No |
+
+`main.py` has its own `main()`. With a file, it prints one report per request. With no file, it asks for a question and then DOIs, one per line, until `finish`. `main_adjust.py` has only the question-and-DOI prompt.
+
+Known problems: 18.
+
+### Tests and data
+
+| File | What it is |
+|---|---|
+| `test_paper_comparison.py` | 10 tests of comparison, with the model replaced by fixed answers. `four_row_reuse(markdown)` finds a paper that cites one sentence in all four rows. |
+| `test_topic_explainer.py` | 14 tests: 11 of the overview and 3 of how the pipeline adds it to the report, with the model replaced by fixed answers |
+| `score.py` | From Phase 1. It scores `screener`, `details`, `summarizer`, `search`, or `explainer` on the papers in `data/`: `python3 score.py screener`. The file says "Do not change this file." |
+| `data/cases.json` | 10 real arXiv papers about driving in bad weather, 5 that fit and 5 that do not, with the question and criteria `score.py` uses |
+| `data/my_cases/*.json` | 30 more papers for each of the five tools |
+| `data/verifier_test.json` | 17 recommended-paper entries for `python3 llm/verifier.py` |
+| `test2.json` | 10 sample requests: 5 with no recommended papers, 5 with two each |
+| `TEST3.json` | 3 sample requests; the first has one paper that does not fit and one broken DOI |
+| `requirements.txt` | `ollama>=0.6` |
+
+Run both test files with `python3 -m unittest -v test_paper_comparison test_topic_explainer`. All 24 tests pass. No test covers `classify_intent`, `answer_from_memory`, `analyze_supplied`, or the web page.
+
+## 9. Phase 3 rubric analysis
+
+The Phase 3 rubric has six rows and 10 points. This section sets each feature, and then each row, against what the code did when it was run. Quoted text is the rubric's or the assignment's own wording.
+
+| Rubric row | Points | "Full points when" |
+|---|---|---|
+| Phase 2 still works | 2 | "The Phase 2 features still work, even if the way users provide input might have changed." |
+| ollama.chat() | 1 | "ollama.chat() is used wherever the user interacts with the LLM." |
+| New features work | 3 | "Every new feature works as described in the README": 3 points for "more than 95% reliability", 2 points for "more than 75% reliability", 1 point when "some new feature(s) work" |
+| Scope | 1 | "The project clearly goes beyond Phase 2." |
+| README | 1 | "README with explainer video should make the repo self-explanatory if made public" |
+| Explainer Video | 2 | "In 5 minutes or less, it clearly demonstrates every new feature in action." |
+
+### 9.1 Summary
+
+| Rubric row | Points | Where the code stands | What puts the points at risk |
+|---|---|---|---|
+| Phase 2 still works | 2 | **Works for most questions** in file mode and in the web page's Search mode. 6 of 7 searches ranked 5 papers, and the three answers for recommended papers were all right. The seventh search, on a medical question, ranked 2 papers. | Problems 1 to 6: a request file with an abstract fails; a question typed first in the terminal is usually not searched; a weak paper can appear with a reason against it; a title-only paper is never checked; citation checks exist only in file mode; some questions end with fewer than 5 papers. |
+| ollama.chat() | 1 | **Met** in the terminal conversation and in the web page. | The README tells the grader to run `main.py`, which never calls `ollama.chat()` (problem 17). |
+| New features work | 3 | **Mixed.** Comparison and the overview work every time they were tried. The terminal conversation and its follow-up answers are unreliable. The web chat cannot answer follow-up questions and can list papers that did not come from arXiv. | Problems 7 to 15. The rubric counts "every new feature ... as described in the README", so the weakest feature the README describes sets the score. |
+| Scope | 1 | **Met.** | None. |
+| README | 1 | **Not met yet.** No video thumbnail, commands that fail, course text from Phase 2, and most new features not shown. | Problems 16 and 17. |
+| Explainer Video | 2 | **Not in the repository.** | It has to be recorded, uploaded, and linked. |
+
+### 9.2 Each feature against the rubric
+
+The table counts what was tried on December 11, 2026. The counts are small. They can show that something fails, but they cannot prove "more than 95%".
+
+| Feature | Rubric row | What was run | Result |
+|---|---|---|---|
+| Search and rank | Phase 2 still works | 7 searches on 5 questions, through the terminal, file mode, the web page, and `main.py` | 6 searches ranked 5 papers, each with a link built from arXiv's own ID. The medical question from `TEST3.json` ranked 2 papers after 6 minutes (problem 6). One paper, shown in both runs of the quantum question, had a "Why read it" that argued against it (problem 3). |
+| Check recommended papers | Phase 2 still works | One request with a paper that fits, one that does not, and a broken DOI, through `main_chat.py` and through `main.py`; the 17 entries of `data/verifier_test.json` | `REAL_FITS`, `REAL_NOT_FIT` with a reason, and `BROKEN` were all right in both programs. The verifier was right on all 14 entries that have a DOI or nothing, and wrong on the 3 that have only a title (problem 4). |
+| Requests from a file | Phase 2 still works | 5 requests in 4 files through `main_chat.py` | 4 produced a report. The one whose recommended paper carried an `abstract` failed (problem 1). |
+| Topic overview | New features work, Scope | 8 reports: 6 from searches and 2 from supplied papers | Present in all 7 that were checked for it, with 1 to 4 claims, each followed by a real abstract sentence. It often draws on only one or two of the papers. |
+| Compare papers | New features work, Scope | 15 comparisons on each of two topics, plus 4 typed requests in the terminal and the web page | 30 of 30 tables, and no cell without a quote. The 4 typed requests worked. One other phrasing did not: "compare the first and second paper" (problem 14). |
+| Terminal conversation: choosing what to do | New features work, `ollama.chat()` | 12 sample questions as the first message and again after a greeting; 25 messages after a search | First message: 1 of 12 started a search. After a greeting: 10 of 12. After a search: 16 of 25 went the right way (problems 2 and 10). |
+| Follow-up questions in the terminal | New features work | 10 questions after one search | One named paper: the right paper 5 times in 5. Open questions across the papers: 0 of 4 fully right. One request for two papers answered only one (problem 12). |
+| Small talk in the terminal | New features work | `hi`, `thanks!` twice, `ok great` | 0 of 4 got a short friendly reply (problem 9). |
+| Web page: search and library | New features work | One search and one upload, run with Streamlit's own test tool (no browser) | Both worked. The library showed the ranked papers, the overview, and a download button. The chat reply named only one of the papers (problem 20). |
+| Web page: chat after a search | New features work | 3 follow-up questions, 2 comparisons, 2 small-talk messages, 1 request to find papers | Comparisons and small talk worked. All 3 follow-up questions failed (problem 7). The request to find papers got three papers from the model's memory, with no search (problem 8). |
+| Supplied papers | New features work | One file with `top_papers`, one web upload, 4 papers each | Both ran and put the unrelated paper last. No paper got a summary (problem 13). |
+
+### 9.3 Phase 2 still works (2 points)
+
+**What works.** The core path is healthy for most questions. Six of the seven searches ranked five papers that are about the question. Every link is built from the ID in arXiv's reply, and every quote is copied from an abstract by the code.
+
+| Search | How it was started | Search rounds | Papers screened | Papers ranked | Time |
+|---|---|---|---|---|---|
+| How quantum computers deal with errors | Terminal conversation | 1 | 8 | 5 | About 95 seconds of working time (the laptop slept during this run) |
+| The same question again ("find me some papers") | Terminal conversation | 1 | 8 | 5 | 119 seconds |
+| Whether machine learning can predict wildfire spread | Web page, Search mode | 1 | 16 | 5 | 137 seconds |
+| Self-driving cars in snow, with 3 recommended papers | File mode, `main_chat.py` | 2 | 12 | 5 | About 3 minutes |
+| How Netflix or Spotify decide what to recommend | File mode, `main_chat.py` | 4, then the second chance | 102 | 5 | About 5 minutes 20 seconds |
+| How to prevent heart attack | File mode, `main_chat.py` | 5, then the second chance | 87 | **2** | 6 minutes |
+| Self-driving cars in snow, with 3 recommended papers | `main.py` | 3 | 15 | 5 | 2 minutes 9 seconds |
+
+For the request with three recommended papers, both programs printed:
+
+- `10.48550/arXiv.2008.05402 — REAL_FITS`, with arXiv's title, and the paper ranked first.
+- `10.48550/arXiv.1706.03762 — REAL_NOT_FIT`, with the reason "It proposes a new simple network architecture, the Transformer, based solely on attention mechanisms."
+- `10.48550/arXiv.2101.99999 — BROKEN`, "The DOI is broken: no paper exists." The title the researcher typed ("A paper my advisor told me about") was not shown.
+
+**What can fail.** Each of these is a way a grader could see a Phase 2 feature not work.
+
+- **A request file whose recommended paper includes an abstract** fails outright in `main_chat.py` (problem 1). `main.py` has no such rule: it sends every item of `papers` to the citation check.
+- **A spoken-style question typed as the first message of the terminal conversation** is usually answered from the model's memory and not searched (problem 2). File mode and the web page's Search mode do not have this problem, because they call `run` directly.
+- **A weak paper** can be shown with a "Why read it" that says it does not address the question (problem 3). The rubric for Phase 2 asked that each paper "fits the question".
+- **A recommended paper given by title only** is always reported `UNCHECKED` (problem 4).
+- **Citation checks are reachable only through a request file** (problem 5). A grader who uses the web page cannot test them.
+- **A question on a topic arXiv covers thinly can end with fewer than five papers.** "how to prevent heart attack", from the team's own `TEST3.json`, ranked 2 papers after 6 minutes, with the warning "Found 2 relevant paper(s), fewer than 5." (problem 6).
+
+**How the two judges behave.** A paper must pass `screen` and then get a grade of 10 or more from `grade_papers`. The two often disagree. In the five different searches run through `research_pipeline.py`, the screener accepted 139 papers, and the grader then gave 121 of them a grade of 0 or 1. On the 40 test papers of `python3 score.py screener`, the screener was right on 29, and 9 of its 11 mistakes were papers it accepted that it should have rejected. So today the grader does most of the filtering. The papers that were ranked looked relevant in every run. But the disagreement is why the Netflix question needed 102 screenings and more than 5 minutes, and why the heart-attack question ended with 2 papers after 87 screenings (problem 6).
+
+### 9.4 `ollama.chat()` (1 point)
+
+The assignment says: "the project must use ollama.chat() wherever the user interacts with the LLM. You are free to use ollama.generate() for internal LLM tasks, such as routing, translation or processing other subparts of the task."
+
+| Where the user's words go | Call that handles them | State |
+|---|---|---|
+| Terminal: deciding what kind of message it is | Text rules first; `ollama.chat()` when no rule matches | Met |
+| Terminal: answering a follow-up, and small talk | `ollama.chat()` | Met |
+| Terminal: starting a search | `ollama.chat()` with the `research` tool, then the search | Met. The tool call's answer is not used (problem 19). |
+| Terminal and web page: comparison | `ollama.chat()` | Met |
+| Web page: general chat | `ollama.chat()` | Met |
+| Web page: the reply after a search | `ollama.chat()`, through `answer_from_memory` | Met |
+| Inside a search: clean the question, make queries, screen, grade, extract, summarize, explain, write the overview | `ollama.generate()` | Allowed: these are internal tasks |
+| File mode (`main_chat.py requests.json`) | No `ollama.chat()`. The report is put together by code from the internal steps. | One request in, one report out. There is no conversation here. |
+| `main.py` and `main_adjust.py` | `ollama.generate()` only | Not met, if a grader treats `main.py` as the program. The README names `main.py` (problem 17). |
+
+The row is met for both conversations. The risk is only in what the README tells the grader to run.
+
+### 9.5 New features work (3 points)
+
+**Compare papers: works.** `compare 1, 3` gave a table every time: all 10 pairs and 5 sets of three on the quantum papers (15 of 15, 5 to 10 seconds each), and the same 15 on an earlier topic at commit `995cb20` (the file has not changed since). No cell was left without a quote. "what's the difference between paper 2 and paper 4?" worked. `compare 1 and 9` and `compare 2` gave "Choose two or three different paper ranks from 1 to 5." In the web page, `compare 1, 3` and `compare 1, 2` (on uploaded papers) worked. "Suggested first read" appeared in 3 of the 15 tables.
+
+**Topic overview: works, but it is short.** It was present in every report checked. The claims were faithful to the sentences they cite; several were near copies of one sentence. Coverage is thin: 3 claims from papers 1 and 2 only (quantum), 4 claims from papers 1 and 2 (snow), 4 claims from four papers (Netflix), 3 claims from one paper (heart attack), and 1 claim from one paper (wildfire, and the upload).
+
+**Terminal conversation: choosing what to do is unreliable.**
+
+| Situation | Messages | Went the right way |
+|---|---|---|
+| A spoken-style sample question as the very first message | 12 | 1 |
+| The same questions after `hi` | 12 | 10 |
+| A clean question as the first message ("How do ...?", "Can AI ...?") | 6 | 4 |
+| After a search: follow-ups, new topics, small talk | 25 | 16 |
+
+After a search, the 9 misses were: 4 requests about the saved papers that started a new search, 3 new topics treated as follow-ups, and 2 questions about the assistant treated as follow-ups. What works every time: "find me papers about ..." starts a search, and a message that names a paper by number with "explain" or "summarize" is a follow-up.
+
+**Follow-up questions in the terminal: reliable only for one named paper.** After the quantum search:
+
+| Message | What the reply did | Right? |
+|---|---|---|
+| explain paper 3 in plain words | Explained paper 3 under the heading "Essay 3:" and its title. It said the authors "detect and fix" the errors; the abstract says detect and localize. | Right paper; one word too strong |
+| what method does paper 1 use? | Named the two methods in the abstract | Yes |
+| what data does paper 2 use? | A general summary of paper 2. The abstract names no data, and the reply did not say so. | Right paper; question not answered |
+| what is the title of paper 4? | The heading written by the code gave the right title. The model then added a second title line of its own. | Yes, with noise |
+| explain paper 9 | "The requested paper is unavailable. Available ranks: 1, 2, 3, 4, 5." | Yes |
+| summarize papers 4 and 5 | Only paper 4. The reply said "as requested_ranks is [4]". | No |
+| which of these papers would be easiest for a beginner to start with? | Chose paper 1 for reasons found in no abstract ("written in a clear and concise manner"). Paper 5 is the introduction. | No |
+| what do these papers have in common? | Answered a different question: which paper is "most relevant" | No |
+| which paper is most relevant to my question, and why? | Chose paper 4 with a reason from its abstract, but called the paper at rank 3 "Paper 5" | Partly |
+| do any of these papers report experiments on real hardware? | Named paper 4 and IBM quantum computers, which is right, inside text copied from its previous answer, with the same wrong paper number | Partly |
+
+**Small talk in the terminal: wrong every time.** `hi` got "There's no topic, requested ranks, papers, or question provided." `thanks!` and `ok great` each got a long lecture on quantum error correction from the model's memory, which took 8 to 26 seconds.
+
+**Web page: search and library work; the chat after a search does not.**
+
+- Typing a question before choosing a mode gets "Please type **Chat** or **Search** to choose a mode." The question has to be typed again.
+- A search took 137 seconds and filled the library with five papers, the overview, and a download button. "New conversation" cleared everything.
+- The chat reply after each search described one paper only. The five titles, links, and reasons are in the library, inside boxes that are closed until clicked.
+- After the search, "explain paper 2 in plain words" got "I don't have any information about a specific paper. This conversation just started". "which of these papers uses satellite data?" and "what is the title of paper 1?" got the same kind of reply. The general chat is never given the papers.
+- "find me papers about coral reef bleaching", typed in Chat mode, got three papers with authors, years, and journals, written from the model's memory. No search ran. Only the exact words `Search Article` start one.
+- `compare 1, 3` worked. `thanks!` got "You're welcome!", and "hi, what can you do?" got a short description.
+
+**Supplied papers: works, with two gaps.** Four papers (three on the topic and one unrelated) were ranked in a sensible order in 77 to 78 seconds, in file mode and through the upload. None got a summary: all four warnings read "summary failed ... The sentence number S1 is not in the paper text." The unrelated paper, graded 1, was still listed at rank 4, with a "Why read it" that says it is "completely unrelated".
+
+**What this means for the score.** The rubric gives 3 points only if every new feature the README describes works more than 95% of the time. Today the README promises "follow-up questions" in the web page, and those failed 3 times in 3. Two routes lead to full points: fix the failing features (problems 7 to 13), or describe and demonstrate only the features that work every time.
+
+### 9.6 Scope (1 point)
+
+The rubric says the project must clearly go beyond Phase 2, and that "ollama.chat() on its own or the inclusion of the explainer video does not count." It adds that new class concepts "like harness or tool calls" are welcome but not required.
+
+Beyond Phase 2, the code now has:
+
+- A conversation that remembers the last search (terminal and web page).
+- Answers to follow-up questions from the saved abstracts.
+- A comparison table whose every cell is checked against the abstract it quotes.
+- An overview across the papers whose every claim is checked against the sentences it cites.
+- A web page with a library of the papers found and a report to download.
+- Ranking of papers the user supplies.
+- A tool call (`research`) in the terminal conversation, though its answer is not used.
+
+This row is met.
+
+### 9.7 README (1 point)
+
+| The assignment asks for | The README today |
+|---|---|
+| "Rewrite the README to showcase all the capabilities of your completed project." | The web page's Chat and Search modes and the JSON upload are described. The terminal conversation is never given as a way to run the program. Follow-up questions and comparison get one sentence and no example of what to type. The topic overview and the report download appear only in the function list. There is no sample of the output. |
+| "The README must be self-contained" | The first half is. The second half is course text carried over from the Phase 2 README: "Project goals and evaluation", "Team repository workflow", and "Rubric" (the 28-point Phase 2 rubric). The setup steps speak to "the professor". |
+| "Do not include a section describing what was added in Phase 3." | Met. There is no such section. |
+| "Place a clickable thumbnail near the top of the README that links to the demo video." | Missing. |
+| Commands that work as written | Four do not. (1) `python -m pip install -r requirements.txt` does not install Streamlit, so the next step, `python -m streamlit run web_app.py`, fails on a fresh install (problem 16). (2) `python main.py data/my_cases/example.json` names a file that does not exist; the run ends with "No such file or directory". (3) The README says the evaluator runs `main.py`. That is the Phase 2 program: no conversation, no overview, no `ollama.chat()`. (4) The commands use `python` and `py`. On a Mac with Python from python.org there is no `python` command, only `python3`; that is the case on the test computer. |
+| Statements that match the code | Two do not. "After a search, results remain available in the conversation for follow-up questions": in the web page they are not (problem 7). `analyze_supplied` is said to screen papers: it grades them but does not screen them. |
+
+The README also has a "Function guide" that lists every function. That is allowed in a README. The limit on code walk-throughs applies to the video.
+
+This row is not met yet. The table above is what stands in the way (problem 17).
+
+### 9.8 Explainer Video (2 points)
+
+There is no video in the repository and no link to one in the README. The assignment asks for:
+
+- 5 minutes or less, for "a potential user", with no walk through the code.
+- "every new feature in action", plus "its core Phase 2 functionality".
+- A clickable thumbnail near the top of the README. A file over 10 MB goes on YouTube (it can be unlisted) with a thumbnail image that links to it. A file under 10 MB is dragged into the README in GitHub's editor.
+
+What the measurements mean for the recording:
+
+- **A search takes 1.5 to 6 minutes** (section 9.3). Two live searches would fill the video. Start a search, then cut or speed up the wait.
+- **The core Phase 2 feature "check recommended papers" can only be shown in file mode** (problem 5). The web page and the terminal conversation have no place to enter a DOI.
+- **Show the features that work every time.** Comparison (`compare 1, 3`) and the overview are safe. A follow-up that names one paper is safe in the terminal ("explain paper 2 in plain words"). Open questions, small talk in the terminal, and any follow-up question in the web page are not (section 9.5).
+- **In the terminal, start with a greeting or with "find papers about ..."** until problem 2 is fixed. A spoken-style question typed first is usually not searched.
+
+### 9.9 Known problems
+
+The numbers are this file's own. They are in order of how directly each problem can cost points. Every "Seen" line comes from a run on December 11, 2026. A fix marked "not tried" is a suggestion that has not been run.
+
+#### Problems that can cost points on "Phase 2 still works"
+
+**1. File mode fails when a recommended paper comes with its abstract.**
+
+- **Where:** `main` in `main_chat.py`.
+- **Seen:** a request with `"papers": [{"doi": "10.48550/arXiv.1706.03762", "title": "Attention Is All You Need", "abstract": "We study whales."}]` printed "Case 1 failed: Paper 1 requires content and URL." No search ran and nothing was checked.
+- **Why:** when every item of `papers` is an object with text, the request is treated as supplied papers, which need a link. But the request format allows an `abstract` on a recommended paper, and `data/verifier_test.json` has two such entries.
+- **Fix (not tried):** treat a request as supplied papers only when it has `top_papers`.
+
+**2. In the terminal, a spoken-style question typed first is usually not searched.**
+
+- **Where:** `classify_intent` in `main_chat.py`.
+- **Seen:** as the very first message, 1 of 12 sample questions (the 10 in `test2.json` and 2 from `TEST3.json`) started a search. The README's own example, "umm so like, how do self-driving cars, you know, see the road when it snows?", got a reply that began "It appears that the user is asking about the challenges of self-driving cars" and went on from the model's memory. After `hi`, 10 of 12 started a search.
+- **Why:** rule 5 needs the message to start with a question word, and spoken questions start with "umm" or "so". Rule 5 also backs off when the message has the word "you", and the filler "you know" has it. The model is then asked, and with no earlier messages it usually answers `GENERAL_CHAT`.
+- **Fix:** before the first search there is nothing to follow up on. Treat every message as a new search unless it is a greeting or asks about the assistant ("who are you", "what can you do"), with no model call. Do not test for the bare word "you". Tried in memory, with no file changed: 12 of 12 sample questions started a search, and 8 of 8 other first messages (greetings, questions about the assistant, clean questions) went the right way.
+
+**3. A weak paper can be shown with a reason against reading it.**
+
+- **Where:** `run` in `research_pipeline.py` (`MIN_RELEVANCE = 10`, and the stop at 5).
+- **Seen:** rank 5 in both runs of the quantum search, grade 29, "Why read it: ... it does not directly address the research question of how quantum computers deal with errors."
+- **Why:** screening stops the moment 5 papers fit, so there is never a sixth paper to take its place, and any grade of 10 or more is kept.
+- **Fix (not tried):** finish screening the round, then keep the best 5 and drop grades below 50 when at least 5 remain. A smaller change: when the grade is below 50, show the screener's reason, which is always a reason for including the paper.
+
+**4. A recommended paper given by title only is always `UNCHECKED`.**
+
+- **Where:** `title_search` in `llm/arxiv_api.py`, line 506; `check_citation` in `llm/verifier.py`.
+- **Seen:** `python3 llm/verifier.py`: the 3 entries with only a title all gave "The paper could not be checked. name 'start' is not defined". The other 14 entries were right.
+- **Why:** `title_search` passes `start=start`, but it has no `start`. `check_citation` catches every error and reports `unchecked`, so the mistake looks like a network problem.
+- **Fix:** remove `start=start` from the last line of `title_search`. Tried in memory at commit `995cb20` (the file has not changed since): the real title then gave `real`, and a made-up title gave `broken`. Also catch only `ConnectionError` and `ValueError` in `check_citation`, so the next mistake of this kind is seen.
+
+**5. Recommended papers can be checked only through a request file.**
+
+- **Where:** `chat` in `main_chat.py`; `_run_search` in `web_app.py`. Both call `run(question)` with no papers.
+- **Seen:** by reading the code. Neither the terminal conversation nor the web page has a place to enter a DOI.
+- **Fix (not tried):** add a text box for DOIs to the web sidebar and pass its lines to `run(question, entries)`. Or say plainly in the README that citation checks need a request file, and show the command.
+
+**6. Some questions take 5 to 6 minutes, and one ended with 2 papers.**
+
+- **Where:** `screen` in `llm/screener.py`, `grade_papers` in `llm/rank.py`, and the loop in `run`.
+- **Seen:** for "how to prevent heart attack", 87 papers were screened in 5 rounds. The screener accepted 75, and the grader gave 73 of those a grade of 1. The run ended after 6 minutes with 2 papers. For the Netflix question, 102 papers were screened in 4 rounds. The screener accepted 35, and the grader gave 33 of those a grade of 0 or 1. Three papers the screener had rejected were graded 90 in the second chance and made the final five. That search also ended early with "Could not generate new search queries ... The follow-up repeated the previous search queries."
+- **Why:** a paper must pass both judges, and they disagree on most papers. The screener accepts papers that only share a topic word (29 of 40 right on `python3 score.py screener`), and the grader then gives them 1.
+- **Fix (a design choice, not tried):** let one judge decide. Keeping a paper on its grade alone (50 or more) would remove the disagreement and one model call per paper. Measure it on `test2.json` and `TEST3.json` before and after. Until then, say in the README that a question outside arXiv's subjects may return fewer than five papers.
+
+#### Problems that can cost points on "New features work"
+
+**7. The web chat does not know the papers.**
+
+- **Where:** `_handle_input` and `_general_chat` in `web_app.py`.
+- **Seen:** after a search, 3 of 3 follow-up questions failed: "I don't have any information about a specific paper. This conversation just started".
+- **Why:** in Chat mode every message that is not a comparison goes to `_general_chat`, which sends only its own short history. The papers are held by `agent.latest_report`.
+- **Fix (not tried):** in Chat mode, when `agent.latest_report` exists, send a question about the papers to `agent.answer_from_memory(question, "FOLLOW_UP")`.
+
+**8. The web chat can list papers that did not come from arXiv.**
+
+- **Where:** `_general_chat` in `web_app.py`.
+- **Seen:** "find me papers about coral reef bleaching" in Chat mode got three papers with authors, years, and journal names. No search ran, and nothing checked that the papers exist.
+- **Why:** only the exact words `Search Article` start a search. Everything else is answered by the model, and its system prompt does not forbid naming papers.
+- **Fix (not tried):** in Chat mode, when a message asks to find papers, run the search with that message, or reply only "Type Search Article to search arXiv." Add to `CHAT_SYSTEM_PROMPT` that the chat must never name a paper, author, or title that was not given to it.
+
+**9. Small talk in the terminal gets the wrong kind of reply.**
+
+- **Where:** `chat` in `main_chat.py`, which sends `GENERAL_CHAT` to `answer_from_memory`.
+- **Seen:** 4 of 4. `hi`: "There's no topic, requested ranks, papers, or question provided." `thanks!`: a lecture on quantum error correction with claims found in no abstract.
+- **Why:** small talk gets the prompt about abstracts, a JSON object with empty fields, and the earlier replies.
+- **Fix:** give small talk its own short `ollama.chat()` call, with no papers and no earlier messages. Tried in memory at commit `995cb20`: 4 of 4 replies were short and friendly. The web page's `_general_chat` already works this way.
+
+**10. After a search, the terminal sends 9 of 25 messages the wrong way.**
+
+- **Where:** `classify_intent` in `main_chat.py`.
+- **Seen:** four requests about the saved papers started a new search: "give me a summary of the second paper", "recommend which paper I should read first", "give me the link to paper 2", "show me the papers again". Three new topics were treated as follow-ups: "now tell me about protein folding", "how does CRISPR gene editing work?", "My professor asked me to study data chunking." Two questions about the assistant were treated as follow-ups.
+- **Why:** rule 2 matches "give", "show", or "recommend" followed by "paper", and it is checked before rule 3. For a new topic no rule matches, and the model's short prompt has no examples. `SYSTEM_PROMPT` has examples for exactly these cases, but it is never sent.
+- **Fix:** (a) check rule 3 before rule 2. (b) In rule 2, keep "find", "search", "retrieve", and "look for" as they are, but for "show", "give", "recommend", "suggest", and "provide" require a topic after the noun ("papers about ..."). (c) Add a rule that sends questions about the assistant to `GENERAL_CHAT`. (d) When the model is asked, send `SYSTEM_PROMPT`. Tried in memory together with the fix for problem 2, with no file changed: 22 of the same 25 messages went the right way. The 3 misses were "which of these papers is the most recent?", "recommend which paper I should read first", and "which paper should I read first?"; the model sent each to a new search. A rule for "which paper" and "these papers" when a report exists would cover them (not tried).
+
+**11. Asking for more papers does not give more papers.**
+
+- **Where:** `chat` in `main_chat.py`.
+- **Seen:** "Great, find me five more papers." and "can you find more papers on this?" were searched as if the sentence were the topic. "find me some papers" repeated the last search and returned the same five papers.
+- **Fix (not tried):** treat any request for more papers as the last topic, and pass the IDs already shown to `run` so they are left out.
+
+**12. Follow-up answers are reliable only for one named paper.**
+
+- **Where:** `requested_ranks` and `answer_from_memory` in `main_chat.py`.
+- **Seen:** the table in 9.5. "summarize papers 4 and 5" covered only paper 4. Replies showed internal names, such as "as requested_ranks is [4]". One answer was copied from the answer before it.
+- **Fix (not tried):** read every number after "papers". Give the model the papers as plain text, not as a JSON object with field names. For open questions, do not send the earlier answers.
+
+**13. Supplied papers get no summary, and unrelated papers stay in the ranking.**
+
+- **Where:** `analyze_supplied` in `main_chat.py`; `check_points` in `llm/summarizer.py`.
+- **Seen:** all 4 supplied papers: "summary failed ... The sentence number S1 is not in the paper text." A paper graded 1 was listed at rank 4.
+- **Why:** supplied text has no `[S1]` labels, and the summarizer checks its answer against them. Supplied papers are graded but never screened.
+- **Fix (not tried):** number the sentences first with `number_sentences` from `llm/arxiv_api.py`. Leave out, or clearly mark, papers graded below 50.
+
+**14. Comparison requests are read too loosely and too strictly.**
+
+- **Where:** `is_comparison_request` in `llm/paper_comparison.py`; `requested_ranks` in `main_chat.py`.
+- **Seen:** "compare the first and second paper" was answered with an explanation of paper 2 alone. A message that is only one number ("5", "2020") counts as a comparison request (checked by calling the function).
+- **Fix (not tried):** accept "first" to "fifth" in comparison requests. Require the word "compare" or at least two numbers.
+
+**15. A topic that is not a question fails the question cleaner.**
+
+- **Where:** `clarify_question` in `llm/clarifier.py`.
+- **Seen:** "I want to change my research topic to robotics" searches for "robotics". `clarify_question("robotics")` failed all 3 tries with "clarified_question must be 5 to 40 words and end with a question mark." The run then goes on with the bare word and a warning.
+- **Fix (not tried):** when the topic is not a question, turn it into one before cleaning it ("What research exists on robotics?").
+
+#### Problems with setup and the README
+
+**16. `requirements.txt` does not list Streamlit.**
+
+- **Seen:** the file has one line, `ollama>=0.6`. The README's install step is `pip install -r requirements.txt`, and its next step starts Streamlit.
+- **Fix:** add a second line, `streamlit`.
+
+**17. The README does not yet do what the assignment asks.**
+
+- **Seen:** the table in 9.7.
+- **Fix:** add the video thumbnail near the top. Name one program and give commands that work (`python3 main_chat.py`, `python3 main_chat.py requests.json`, `python3 -m streamlit run web_app.py`). Show what to type for a follow-up and a comparison, and a sample of the output. Remove "Project goals and evaluation", "Team repository workflow", and "Rubric". Describe only features that work.
+
+#### Problems that make the code harder to explain
+
+**18. There are three copies of the search.**
+
+- **Where:** `research_pipeline.py`, `main.py`, `main_adjust.py`. The table in section 8 lists how they differ.
+- **Seen:** on the same request, `python3 main.py` and `python3 main_chat.py` agreed on four of their five papers. `main.py` took 3 search rounds, `main_chat.py` took 2, and only `main_chat.py` printed an overview.
+- **Fix (a team decision):** keep one. Either delete `main.py` and `main_adjust.py`, or make `main.py` a two-line file that calls `main_chat.main()`.
+
+**19. The `research` tool call changes nothing.**
+
+- **Where:** `chat` in `main_chat.py`.
+- **Seen:** in 10 of 10 new searches the model called the tool. For "Thanks! Now find me papers about wildfire spread prediction." it passed "wildfire spread prediction", but the program searched for the whole sentence.
+- **Fix (a team decision):** use the question the model passes when the message names a topic, or remove the call and `TOOL_SCHEMAS`.
+
+**20. The web page drops a question typed before a mode is chosen, and its reply after a search names one paper.**
+
+- **Where:** `_handle_input` and `_run_search` in `web_app.py`.
+- **Seen:** a research question typed first got "Please type **Chat** or **Search** to choose a mode." After both searches the chat reply described a single paper; the five papers were only in the library.
+- **Fix (not tried):** treat a first message that is neither word as the research question. Start the reply after a search with the five titles and links.
+
+**21. Leftover code and notes that no longer match.**
+
+- Never used: `SYSTEM_PROMPT` (no call sends it), `needs_research`, `self.tools` beyond the one lookup, and `research_history` in `main_chat.py`; `_read_user_papers`, `_run_and_print`, and the import `argparse` in `research_pipeline.py` (and `inspect`, once `_call_verifier` is one line); `rank_papers` and `grade_multiple_aspects` in `llm/rank.py`.
+- `_call_verifier` tries four function names and guesses the arguments. It can be `check_citation(entry)`.
+- `llm/arxiv_api.py` says "Test it: python3 llm/arxiv_api.py", but the file has no test block, and that command prints nothing. Its notes say 2000 papers per request (the code uses 30), and its timeout message says 30 seconds (the code waits 15).
+- `explain_problem` in `llm/arxiv_api.py` and the top of `llm/verifier.py` point to PLAN.md, which has been removed. Section 11 of this file now holds the Mac setup steps.
+- `web_app.py` says "Run with: py -m streamlit run web_app.py", which is the Windows command.
+
+**22. `unchecked` means two different things.**
+
+- **Where:** `check_citation` in `llm/verifier.py`; `_verify_and_screen` in `research_pipeline.py`.
+- **Seen:** by reading the code. `unchecked` is used when arXiv cannot be reached, when any other error happens (problem 4), and when a real paper cannot be screened.
+- **Fix (not tried):** keep `unchecked` for "arXiv could not be reached". When screening fails, keep the status `real` and say so in `message`.
+
+**23. Smaller things.**
+
+- The question cleaner calls clear questions unclear. Reports printed "Clarification note: Removed filler words such as 'hmm', 'so', 'how', 'like', and 'uh' to clarify the question."
+- `extract` failed for one paper in one run: "Details failed for 2008.05402 (Extract failed after 3 attempts)". The message does not give the cause. `extract` is also the only step with no temperature set.
+- The model is loaded again whenever the context size changes between calls (section 7), about 1 second each time on the test computer.
+- The same paper is called "paper" in most replies and "Essay" in the heading that `answer_from_memory` writes.
+
+## 10. How this review was done
+
+**Read.** Every `.py` file in the repository, `README.md`, `requirements.txt`, and the JSON files.
+
+**Ran.** On December 11, 2026, at commit `10c3b3b`, on an Apple M1 Pro with 16 GB of memory: macOS 27.0.1, Python 3.15.0, Ollama 0.40.19 with `llama3.2`, the `ollama` Python package 0.6.5, and Streamlit 1.68.0.
+
+| What | How | Result |
+|---|---|---|
+| Unit tests | `python3 -m unittest -v test_paper_comparison test_topic_explainer` | 24 of 24 passed |
+| Terminal conversation | A script that calls `LitScout.chat` the way `main()` does: a greeting, one search, 10 follow-up questions, 3 small-talk messages, 5 typed comparison requests, 15 more comparisons, and a repeat search | Sections 9.3 and 9.5 |
+| Choosing what to do | `classify_intent` on 25 messages after a search, 10 before any search, the 12 sample questions as a first message and again after a greeting, and 6 clean questions | Section 9.5 |
+| The topic of a new search | 11 messages through `LitScout.chat`, with the search replaced by a stand-in that records the topic it was given | Problems 11, 15, and 19 |
+| File mode | `python3 main_chat.py` on 4 files: the README's question with three recommended papers plus a question with none; four supplied papers under `top_papers`; one recommended paper with an abstract; and "how to prevent heart attack" | Sections 9.2 and 9.3 |
+| Web page | Streamlit's own test tool (`streamlit.testing.v1.AppTest`) ran the real `web_app.py` without a browser and typed into its chat box: the mode choice, one search, 3 follow-up questions, a comparison, small talk, a request to find papers, "New conversation", a JSON upload, and a second comparison | Section 9.5 |
+| Phase 2 program | `python3 main.py` on the README's question with three recommended papers | Section 9.3 |
+| Changed routing rules | The fixes for problems 2 and 10, written in a test script with no file changed, on the same 25 messages, the 12 sample questions, and 8 other first messages | 22 of 25, 12 of 12, and 8 of 8 |
+| Citation checker | `python3 llm/verifier.py` | 14 of 17 right (problem 4) |
+| Screener score | `python3 score.py screener` | 29 of 40 |
+| Scoring script, one paper per tool | `python3 score.py <tool> 1` for `details`, `summarizer`, `search`, and `explainer` | 4 of 4 passed |
+
+**Not run.** The web page in a real browser. `main_adjust.py`. The full `score.py` sets for the four tools other than the screener. All 10 requests of `test2.json` in file mode (two of its questions were used). The README's install steps on a clean computer.
+
+**Limits of the numbers.**
+
+- The counts are small: 3 to 30 tries per feature. They are enough to show that something fails. They are not enough to prove "more than 95% reliability".
+- The model's answers can differ on another computer or another version of Ollama.
+- The laptop went to sleep for 16 minutes during the first terminal search. The time given for that search is working time, taken from Ollama's log. The later runs were not interrupted.
+- arXiv answered throughout. One request timed out and worked on the second try. Earlier the same day, at commit `995cb20`, arXiv turned this network away (error 429) for a while, and searches then found few papers; that can happen again.
+- Three results come from that earlier commit, in files that have not changed since: the second set of 15 comparisons, and the try-outs of the fixes for problems 4 and 9.
+
+## 11. Mac setup for arXiv
+
+`explain_problem` in `llm/arxiv_api.py` tells the user to see "Mac setup for arXiv" in PLAN.md. PLAN.md has been removed, so the steps are kept here.
+
+Python installed from python.org on a Mac cannot make secure connections until its certificates are installed. Until then, every request to arXiv fails with "certificate verify failed". Python installed with Homebrew or Anaconda does not need this step. arXiv needs no account, key, or password.
+
+1. Find your Python version: `python3 --version` (for example, `Python 3.15.0`).
+2. Install the certificates. In Terminal, with your own version number in place of `3.15`:
+
+   ```bash
+   "/Applications/Python 3.15/Install Certificates.command"
+   ```
+
+   Or double-click `Install Certificates.command` in Finder, under Applications, in the Python 3.x folder.
+3. Check that it worked. From the project folder, run:
+
+   ```bash
+   python3 -c "from llm.arxiv_api import fetch_paper; print(fetch_paper('1706.03762')['title'])"
+   ```
+
+   The last line printed should be `Attention Is All You Need`.
+
+If step 3 fails:
+
+| The error says | Cause | Fix |
+|---|---|---|
+| `certificate verify failed` | Step 2 was not done for the Python that is running | Do step 2. If it still fails, the version in step 1 is different from the folder you used. |
+| `nodename nor servname provided` or `Network is unreachable` | No internet connection | Reconnect, or switch networks |
+| `timed out` or `HTTP Error 503` | arXiv is slow or busy | Wait a minute and try again |
+| `too many requests` or `HTTP Error 429` | arXiv counts requests per network address and is turning this one away | Wait a few minutes before running again; each run while blocked keeps the block going. If it happens every time, the network may be shared with many people (university Wi-Fi, a VPN, iCloud Private Relay). Turn off the VPN or Private Relay, or try another network, such as a phone hotspot. |
